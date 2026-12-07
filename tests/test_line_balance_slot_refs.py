@@ -19,7 +19,7 @@ def test_skill_buttons_record_each_phase_once(capfd):
     _app()
     tab = LineBalanceTab()
     calls = []
-    tab._record_skill_result = lambda phase: calls.append(phase)
+    tab._record_skill_result = calls.append
     tab.btn_skill_baseline.click()
     tab.btn_skill_remeasure.click()
     assert calls == ["baseline", "re_measure"]
