@@ -51,4 +51,4 @@ def test_mean_norris():
 
 - 文件匹配 `tests/test_*.py`，自动进入逐文件回归与 CI，无需改工作流；
 - 新增用例必须同时通过 `ruff check .` 门禁；
-- 严禁在此目录使用 `pytest tests/` 批量运行（见 `PYTEST_RULES.md`）。
+- 严禁在此目录使用 `pytest tests/` 批量运行（逐文件执行，用 tools/run_tests.py）。
