@@ -96,11 +96,11 @@ class LineBalanceTab(BaseAnalysisTab):
         self.btn_skill_baseline = QPushButton("记入案例（基线）")
         self.btn_skill_baseline.setStyleSheet(BUTTON_SECONDARY)
         self.btn_skill_baseline.clicked.connect(
-            lambda: self._record_skill_result("baseline"))
+            self._on_skill_baseline_clicked)
         self.btn_skill_remeasure = QPushButton("记入案例（复测）")
         self.btn_skill_remeasure.setStyleSheet(BUTTON_SECONDARY)
         self.btn_skill_remeasure.clicked.connect(
-            lambda: self._record_skill_result("re_measure"))
+            self._on_skill_remeasure_clicked)
         case_row.addWidget(self.btn_skill_baseline)
         case_row.addWidget(self.btn_skill_remeasure)
         config_layout.addRow(case_row)
@@ -261,6 +261,12 @@ class LineBalanceTab(BaseAnalysisTab):
             "cycle_time": p.cycle_time, "labor_count": p.labor_count,
             "predecessors": "、".join(p.predecessors or []),
         } for p in processes])
+
+    def _on_skill_baseline_clicked(self, checked: bool = False) -> None:
+        self._record_skill_result("baseline")
+
+    def _on_skill_remeasure_clicked(self, checked: bool = False) -> None:
+        self._record_skill_result("re_measure")
 
     def _record_skill_result(self, phase: str):
         if self._last_skill_plan is None:
