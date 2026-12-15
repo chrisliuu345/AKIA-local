@@ -54,3 +54,26 @@ tests/output/
 # 发布检查与基准历史（本地生成）
 tools/perf_history.json
 TEMP/release_payload_draft.json
+
+# 本地代理文件与非运行必需文件。output/ 是报告代码包，KNOWN_VALUES.md 是项目约定，都不忽略。
+# .env.example 这类模板若以后加入，仍允许入库。xlsx 只忽略根目录这一份生成样本，避免挡住 tests/ 夹具。
+.env
+.env.*
+!.env.example
+AGENTS.md
+agents.md
+CLAUDE.md
+.cursor/
+.cursorrules
+.claude/
+.windsurf*
+.aider*
+PYTEST_RULES.md
+/公司仪器测试数据.xlsx
+node_modules/
+package.json
+package-lock.json
+vercel.json
+.vercel/
+/api/
+/src/
