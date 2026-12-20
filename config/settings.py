@@ -11,7 +11,7 @@ from core.fonts import get_ui_font
 APP_NAME = "AKIA"
 APP_FULL_NAME = "Open-source Personal IE & Quality Analysis"
 APP_SLUG = "akia"
-APP_VERSION = "4.7.0"
+APP_VERSION = "4.8.0"
 ORGANIZATION = "AKIA"
 
 # 旧版数据标识（仅用于一次性数据迁移，勿在新代码中引用）
@@ -102,6 +102,9 @@ MSA_NDC_THRESHOLD = 5
 MSA_GRR_ACCEPTABLE = 0.10
 MSA_GRR_MARGINAL = 0.30
 MSA_GRR_UNACCEPTABLE = 0.30
+MSA_GRR_RELEASE_MAX = 0.30
+GAUGE_GATE_REQUIRE_MSA = False
+GAUGE_GATE_BLOCK_ONLINE_DRIFT = True
 
 MSA_D2_STAR = {
     2:  1.41,
@@ -268,6 +271,7 @@ def load_config() -> dict:
     """加载配置：默认文件 + 用户文件叠加，并同步全局变量"""
     global _defaults, _user_overrides
     global CHART_DPI, MSA_GRR_ACCEPTABLE, MSA_GRR_MARGINAL, MSA_NDC_THRESHOLD
+    global MSA_GRR_RELEASE_MAX, GAUGE_GATE_REQUIRE_MSA, GAUGE_GATE_BLOCK_ONLINE_DRIFT
     if getattr(sys, "frozen", False):
         # 仅打包版需要迁移（源码运行时 legacy 路径本身就是用户配置路径）
         _migrate_legacy_user_config(_USER_CONFIG_PATH)
@@ -281,6 +285,12 @@ def load_config() -> dict:
         MSA_GRR_MARGINAL = max(merged["msa_grr_acceptable"], MSA_GRR_MARGINAL)
     if "msa_ndc_threshold" in merged:
         MSA_NDC_THRESHOLD = merged["msa_ndc_threshold"]
+    if "msa_grr_release_max" in merged:
+        MSA_GRR_RELEASE_MAX = float(merged["msa_grr_release_max"])
+    if "gauge_gate_require_msa" in merged:
+        GAUGE_GATE_REQUIRE_MSA = bool(merged["gauge_gate_require_msa"])
+    if "gauge_gate_block_online_drift" in merged:
+        GAUGE_GATE_BLOCK_ONLINE_DRIFT = bool(merged["gauge_gate_block_online_drift"])
     return dict(merged)
 
 
@@ -291,6 +301,7 @@ def save_config(values: dict) -> None:
     避免旧的加密值残留导致 get_secret 仍能读回已清除的密钥。
     """
     global CHART_DPI, MSA_GRR_ACCEPTABLE, MSA_GRR_MARGINAL, MSA_NDC_THRESHOLD
+    global MSA_GRR_RELEASE_MAX, GAUGE_GATE_REQUIRE_MSA, GAUGE_GATE_BLOCK_ONLINE_DRIFT
     removals = [k for k, v in values.items() if v is None]
     protected = _protect_secrets({k: v for k, v in values.items() if v is not None})
     updated = dict(_user_overrides)
@@ -314,6 +325,13 @@ def save_config(values: dict) -> None:
         MSA_GRR_MARGINAL = max(values["msa_grr_acceptable"], MSA_GRR_MARGINAL)
     if "msa_ndc_threshold" in values:
         MSA_NDC_THRESHOLD = values["msa_ndc_threshold"]
+    if "msa_grr_release_max" in values and values["msa_grr_release_max"] is not None:
+        MSA_GRR_RELEASE_MAX = float(values["msa_grr_release_max"])
+    if "gauge_gate_require_msa" in values and values["gauge_gate_require_msa"] is not None:
+        GAUGE_GATE_REQUIRE_MSA = bool(values["gauge_gate_require_msa"])
+    if ("gauge_gate_block_online_drift" in values
+            and values["gauge_gate_block_online_drift"] is not None):
+        GAUGE_GATE_BLOCK_ONLINE_DRIFT = bool(values["gauge_gate_block_online_drift"])
 
 
 def _protect_secrets(values: dict) -> dict:

@@ -168,8 +168,83 @@ class AnalysisMixin:
                      "data_fingerprint": credential.get("data_fingerprint", ""),
                      "standard_ref": params.get("standard_ref", ""),
                      "standard_as_of": params.get("standard_as_of", ""),
+                     "characteristic_id": params.get("characteristic_id", ""),
+                     "release_eligible": credential.get("release_eligible", True),
+                     "degraded_reasons": list(credential.get("degraded_reasons") or []),
                      "rerun_identical": rerun.get("identical"),
                      "completed_at": self.analyses[idx]["_completed_at"]})
+        if credential.get("release_eligible") is False:
+            gate = credential.get("gauge_gate") or {}
+            qc_ref = str(params.get("characteristic_id") or gate.get("characteristic_id") or f"tab:{idx}")
+            self._ledger_append(
+                "gauge_gate_degraded",
+                object_refs=[qc_ref, f"tab:{idx}"],
+                payload={
+                    "tab": idx,
+                    "analysis_type": atype,
+                    "characteristic_id": qc_ref,
+                    "release_eligible": False,
+                    "degraded_reasons": list(credential.get("degraded_reasons") or []),
+                    "msa_record_id": gate.get("msa_record_id", ""),
+                    "gauge_id": gate.get("gauge_id", ""),
+                    "thresholds": dict(gate.get("thresholds") or {}),
+                })
+
+    def _resolve_gauge_gate_for(self, idx: int, result: dict) -> dict:
+        """解析该次 SPC/能力分析的量具门禁评估（不改写任何统计计算值）。"""
+        from ui._tab_registry import TAB_INDEX
+
+        if idx not in (TAB_INDEX.get("spc"), TAB_INDEX.get("capability")):
+            return {}
+        existing = result.get("gauge_gate")
+        if isinstance(existing, dict) and existing:
+            return dict(existing)
+        ctx = getattr(self, "project_context", None)
+        if ctx is None:
+            return {}
+        params = result.get("params", {}) or {}
+        tab = self._tab_cache.get(idx)
+        candidate = (
+            str(params.get("characteristic_id") or "").strip()
+            or str(getattr(tab, "characteristic_id", "") or "").strip()
+            or str(params.get("column") or "").strip()
+        )
+        if not candidate:
+            return {}
+        qc = ctx.get_characteristic(candidate) or ctx.find_characteristic_by_column(candidate)
+        if qc is None:
+            return {}
+        from core.gauge_gate import evaluate_gauge_gate
+
+        bundle = ctx.get_characteristic_bundle(
+            qc.id, gauge_monitor=getattr(self, "gauge_monitor", None)
+        )
+        return evaluate_gauge_gate(bundle).to_dict()
+
+    def _lot_shift_snapshot(self) -> dict:
+        """为批次/班次综合视图提供当前项目各域的实时引用快照。"""
+        workflows = getattr(self, "_case_workflows", None) or {}
+        cases = [wf.case for wf in workflows.values() if hasattr(wf, "case")]
+        return {
+            "project_context": getattr(self, "project_context", None),
+            "sampling_manager": getattr(self, "sampling_manager", None),
+            "measurement_store": getattr(self, "measurement_store", None),
+            "analyses": getattr(self, "analyses", None) or {},
+            "cases": cases,
+            "gauge_monitor": getattr(self, "gauge_monitor", None),
+        }
+
+    def _refresh_characteristic_views(self) -> None:
+        """MSA/控制计划特性更新后，刷新已加载的相关页签状态。"""
+        for tab in self._tab_cache.values():
+            if hasattr(tab, "refresh_characteristic_panel"):
+                tab.refresh_characteristic_panel()
+            if hasattr(tab, "refresh_gauge_status"):
+                tab.refresh_gauge_status()
+            if hasattr(tab, "refresh_characteristics"):
+                tab.refresh_characteristics()
+            if hasattr(tab, "refresh_view"):
+                tab.refresh_view()
 
     def _make_analysis_credential(self, idx: int, result: dict) -> dict:
         """为该次分析生成结论凭证（规则版本 + 参数 + 数据指纹 + 软件版本）。
@@ -185,11 +260,17 @@ class AnalysisMixin:
                            or f"tab_{idx}")
         params = dict(result.get("params", {}) or {})
         params.update(self._standard_context_for(idx, result))
+        gate = self._resolve_gauge_gate_for(idx, result)
+        if gate and not params.get("characteristic_id") and gate.get("characteristic_id"):
+            params["characteristic_id"] = gate["characteristic_id"]
         return make_credential(
             rule_version=rule_version,
             params=params,
             df=self._analysis_source_frame(idx),
             algorithm=str(result.get("analysis_type", "")),
+            release_eligible=bool(gate.get("release_eligible", True)) if gate else True,
+            degraded_reasons=list(gate.get("degraded_reasons") or []) if gate else [],
+            gauge_gate=gate,
         ).to_dict()
 
     def _standard_context_for(self, idx: int, result: dict) -> dict:
@@ -321,8 +402,12 @@ class AnalysisMixin:
         if hasattr(tab, "set_gauge_context"):
             tab.set_gauge_context(self.gauge_monitor,
                                   self._submit_gauge_measurement)
+        if hasattr(tab, "set_gauge_monitor"):
+            tab.set_gauge_monitor(self.gauge_monitor)
         if hasattr(tab, "set_sampling_context"):
             tab.set_sampling_context(self.sampling_manager)
+        if hasattr(tab, "set_lot_shift_provider"):
+            tab.set_lot_shift_provider(self._lot_shift_snapshot)
         if hasattr(tab, "set_skill_context"):
             tab.set_skill_context(self.skill_matrix, self.save_skill_matrix,
                                   self.record_skill_balance_step)

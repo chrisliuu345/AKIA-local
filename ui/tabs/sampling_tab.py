@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QStackedWidget,
+    QSizePolicy,
     QMessageBox,
 )
 from PySide6.QtGui import QColor
@@ -27,8 +28,10 @@ from ui.theme import (
     FONT_18B,
 )
 from ui.theme import colors as theme_colors
+from core.i18n import i18n
 from core.sampling_engine import SamplingEngine
 from core.sampling_plan import scope_key_for
+from core.sampling_review import describe_plan_verification
 
 # 结果表至少能看清表头和一行，行多时再按内容加高，由页面滚动到底。
 _SAMPLING_TABLE_FLOOR = 180
@@ -50,8 +53,26 @@ class _CurrentModeStack(QStackedWidget):
         super().__init__(parent)
         self.currentChanged.connect(self._relayout)
 
+    def addWidget(self, widget):
+        idx = super().addWidget(widget)
+        self._sync_policies()
+        return idx
+
+    def _sync_policies(self):
+        cur = self.currentIndex()
+        for i in range(self.count()):
+            w = self.widget(i)
+            if w is None:
+                continue
+            policy = QSizePolicy.Preferred if i == cur else QSizePolicy.Ignored
+            w.setSizePolicy(policy, policy)
+
     def _relayout(self, _index: int):
+        self._sync_policies()
         self.updateGeometry()
+
+    def hasHeightForWidth(self) -> bool:
+        return False
 
     def sizeHint(self):
         current = self.currentWidget()
@@ -185,19 +206,43 @@ class SamplingTab(BaseAnalysisTab):
         )
         self.aql_val.setCurrentText("1.0")
         l.addRow("AQL:", self.aql_val)
+        self.aql_level = QComboBox()
+        self.aql_level.addItems(["S-1", "S-2", "S-3", "S-4", "I", "II", "III"])
+        self.aql_level.setCurrentText("II")
+        l.addRow("检验水平:", self.aql_level)
+        self.aql_review_label = QLabel("")
+        self.aql_review_label.setWordWrap(True)
+        self.aql_review_label.setStyleSheet("color: #888888; font-size: 11px;")
+        l.addRow(f"{i18n.tr('sampling.review_status')}:", self.aql_review_label)
         self.btn_lookup = QPushButton("查表")
         self.btn_lookup.setStyleSheet(BUTTON_PRIMARY_STRETCH)
         self.btn_lookup.clicked.connect(self._do_aql)
         l.addRow(self.btn_lookup)
+        self._update_aql_review_label()
         return w
 
+    def _update_aql_review_label(self, *, aql: float | None = None, level: str = "",
+                                 inspection: str = "normal") -> dict:
+        target_aql = float(self.aql_val.currentText()) if aql is None else float(aql)
+        target_level = level or (self.aql_level.currentText() if hasattr(self, "aql_level") else "II")
+        info = describe_plan_verification(target_aql, target_level, inspection)
+        if hasattr(self, "aql_review_label"):
+            self.aql_review_label.setText(info["label"])
+            color = "#3E9B68" if info["full_text_verified"] else "#D4A017"
+            self.aql_review_label.setStyleSheet(f"color: {color}; font-size: 11px;")
+        return info
+
     def _do_aql(self):
+        level = self.aql_level.currentText() if hasattr(self, "aql_level") else "II"
         r = SamplingEngine.aql_lookup(
-            self.aql_lot.value(), float(self.aql_val.currentText())
+            self.aql_lot.value(), float(self.aql_val.currentText()), level
         )
-        self.result.setColumnCount(6)
+        review = self._update_aql_review_label(
+            aql=float(r["aql_actual"]), level=str(r["level"]), inspection=str(r.get("inspection", "normal"))
+        )
+        self.result.setColumnCount(7)
         self.result.setHorizontalHeaderLabels(
-            ["字码", "样本量", "Ac", "Re", "AQL", "批量"]
+            ["字码", "样本量", "Ac", "Re", "AQL", "批量", i18n.tr("sampling.review_status")]
         )
         self.result.setRowCount(1)
         for j, v in enumerate(
@@ -208,6 +253,7 @@ class SamplingTab(BaseAnalysisTab):
                 str(r["reject"]),
                 str(r["aql_actual"]),
                 str(r["lot_size"]),
+                review["label"],
             ]
         ):
             self.result.setItem(0, j, QTableWidgetItem(v))
@@ -299,11 +345,15 @@ class SamplingTab(BaseAnalysisTab):
         self.batch_aql.setCurrentText("1.0")
         top.addRow("AQL:", self.batch_aql)
         self.batch_level = QComboBox()
-        self.batch_level.addItems(["I", "II", "III"])
+        self.batch_level.addItems(["S-1", "S-2", "S-3", "S-4", "I", "II", "III"])
         self.batch_level.setCurrentText("II")
         top.addRow("检验水平:", self.batch_level)
         self.batch_state_label = QLabel("当前状态: 正常（未接入）")
         top.addRow("", self.batch_state_label)
+        self.batch_review_label = QLabel("")
+        self.batch_review_label.setWordWrap(True)
+        self.batch_review_label.setStyleSheet("color: #888888; font-size: 11px;")
+        top.addRow(f"{i18n.tr('sampling.review_status')}:", self.batch_review_label)
         outer.addLayout(top)
         self.btn_batch_plan = QPushButton("查询方案（按当前检验状态）")
         self.btn_batch_plan.setStyleSheet(BUTTON_PRIMARY_STRETCH)
@@ -437,15 +487,25 @@ class SamplingTab(BaseAnalysisTab):
             QMessageBox.warning(self, "方案查询失败", str(exc))
             return
         plan = self._batch_plan["plan"]
-        self.result.setColumnCount(6)
+        review = self._batch_plan.get("standard_review") or describe_plan_verification(
+            aql=float(plan["aql_actual"]),
+            level=str(plan["level"]),
+            inspection_type=str(self._batch_plan.get("state", "normal")),
+        )
+        if hasattr(self, "batch_review_label"):
+            self.batch_review_label.setText(review["label"])
+            color = "#3E9B68" if review["full_text_verified"] else "#D4A017"
+            self.batch_review_label.setStyleSheet(f"color: {color}; font-size: 11px;")
+        self.result.setColumnCount(7)
         self.result.setHorizontalHeaderLabels(
-            ["字码", "样本量", "Ac", "Re", "AQL", "检验状态"])
+            ["字码", "样本量", "Ac", "Re", "AQL", "检验状态", i18n.tr("sampling.review_status")])
         self.result.setRowCount(1)
         for column, value in enumerate([
                 plan["code"], str(plan["sample_size"]), str(plan["accept"]),
                 str(plan["reject"]), str(plan["aql_actual"]),
                 _BATCH_STATES.get(self._batch_plan["state"],
-                                  self._batch_plan["state"])]):
+                                  self._batch_plan["state"]),
+                review["label"]]):
             self.result.setItem(0, column, QTableWidgetItem(str(value)))
         self.result.resizeColumnsToContents()
         self._refresh_batch_ui()

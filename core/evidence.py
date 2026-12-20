@@ -94,6 +94,9 @@ class ConclusionCredential:
     app_version: str = APP_VERSION
     computed_at: str = field(default_factory=_now)
     algorithm: str = ""
+    release_eligible: bool = True
+    degraded_reasons: list[str] = field(default_factory=list)
+    gauge_gate: dict[str, Any] = field(default_factory=dict)
     schema_version: str = CREDENTIAL_SCHEMA_VERSION
 
     def __post_init__(self) -> None:
@@ -105,14 +108,25 @@ class ConclusionCredential:
             raise ValueError(f"不支持的凭证 schema 版本: {self.schema_version}")
         if not isinstance(self.params, dict):
             raise ValueError("params 必须为 dict")
+        if not isinstance(self.degraded_reasons, (list, tuple)):
+            raise ValueError("degraded_reasons 必须为字符串列表")
+        if not isinstance(self.gauge_gate, dict):
+            raise ValueError("gauge_gate 必须为 dict")
         self.rule_version = str(self.rule_version)
         self.data_fingerprint = str(self.data_fingerprint)
         self.app_version = str(self.app_version or APP_VERSION)
         self.computed_at = str(self.computed_at or _now())
         self.params = _jsonable(self.params)
+        self.release_eligible = bool(self.release_eligible)
+        self.degraded_reasons = [
+            str(item).strip() for item in self.degraded_reasons if str(item).strip()
+        ]
+        self.gauge_gate = _jsonable(self.gauge_gate)
+        if not self.release_eligible and not self.degraded_reasons:
+            raise ValueError("不可放行（release_eligible=False）的凭证必须写明 degraded_reasons")
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "schema_version": self.schema_version,
             "rule_version": self.rule_version,
             "params": self.params,
@@ -121,6 +135,11 @@ class ConclusionCredential:
             "computed_at": self.computed_at,
             "algorithm": self.algorithm,
         }
+        if not self.release_eligible or self.degraded_reasons or self.gauge_gate:
+            payload["release_eligible"] = self.release_eligible
+            payload["degraded_reasons"] = list(self.degraded_reasons)
+            payload["gauge_gate"] = dict(self.gauge_gate)
+        return payload
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> ConclusionCredential:
@@ -145,13 +164,19 @@ class ConclusionCredential:
 
 def make_credential(rule_version: str, params: dict[str, Any] | None = None,
                     df: pd.DataFrame | None = None,
-                    algorithm: str = "") -> ConclusionCredential:
+                    algorithm: str = "", *,
+                    release_eligible: bool = True,
+                    degraded_reasons: list[str] | tuple[str, ...] | None = None,
+                    gauge_gate: dict[str, Any] | None = None) -> ConclusionCredential:
     """构造结论凭证；无数据结论（如纯参数校验）使用 ``no-data`` 指纹。"""
     return ConclusionCredential(
         rule_version=rule_version,
         data_fingerprint=fingerprint_dataframe(df) if df is not None else NO_DATA_FINGERPRINT,
         params=dict(params or {}),
         algorithm=algorithm,
+        release_eligible=release_eligible,
+        degraded_reasons=list(degraded_reasons or ()),
+        gauge_gate=dict(gauge_gate or {}),
     )
 
 
@@ -188,13 +213,22 @@ def credential_trace_code(
         else:
             # None / 空 dict 视为"该分析无凭证"，不参与追溯码
             continue
-        rows.append((
+        row = (
             str(data.get("rule_version", "")),
             str(data.get("data_fingerprint", "")),
             json.dumps(_jsonable(data.get("params", {})), sort_keys=True,
                        ensure_ascii=False, default=str),
             str(data.get("app_version", "")),
-        ))
+        )
+        release_eligible = data.get("release_eligible", True)
+        degraded = data.get("degraded_reasons") or []
+        if not release_eligible or degraded:
+            row = (
+                *row,
+                "release=false" if not release_eligible else "release=true",
+                json.dumps(_jsonable(degraded), ensure_ascii=False),
+            )
+        rows.append(row)
     if not rows:
         return ""
     digest = hashlib.sha256()

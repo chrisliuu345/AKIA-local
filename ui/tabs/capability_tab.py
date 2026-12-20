@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 
+from core.gauge_gate import evaluate_gauge_gate
 from core.i18n import i18n
 from ui.tabs.base_tab import BaseAnalysisTab
 from ui.theme import BUTTON_SECONDARY, BUTTON_PRIMARY_STRETCH
@@ -29,30 +30,97 @@ class CapabilityTab(BaseAnalysisTab):
 
     def __init__(self, parent=None):
         self._project_context = None
+        self._gauge_monitor = None
         self.standard_object_ref = ""
+        self.characteristic_id = ""
+        self.last_gauge_gate: dict[str, Any] = {}
         super().__init__(parent)
         self._setup_ui()
 
     def set_project_context(self, ctx):
         self._project_context = ctx
         self._apply_context_standard()
+        self.refresh_gauge_status()
+
+    def set_gauge_monitor(self, monitor):
+        self._gauge_monitor = monitor
+        self.refresh_gauge_status()
+
+    def _resolve_characteristic(self):
+        ctx = self._project_context
+        if ctx is None:
+            return None
+        col = self.col_combo.currentText().strip() if hasattr(self, "col_combo") else ""
+        if not col:
+            return None
+        return ctx.find_characteristic_by_column(col)
+
+    def evaluate_current_gauge_gate(self) -> dict[str, Any]:
+        """根据当前特性/测量列评估量具门禁（绝不改写能力计算值）。"""
+        ctx = self._project_context
+        qc = self._resolve_characteristic()
+        if ctx is None or qc is None:
+            self.characteristic_id = ""
+            return {}
+        self.characteristic_id = qc.id
+        bundle = ctx.get_characteristic_bundle(qc.id, gauge_monitor=self._gauge_monitor)
+        return evaluate_gauge_gate(bundle).to_dict()
+
+    def refresh_gauge_status(self) -> dict[str, Any]:
+        """刷新顶部量具状态横幅。"""
+        gate = self.evaluate_current_gauge_gate()
+        self.last_gauge_gate = gate
+        if not hasattr(self, "gauge_gate_label"):
+            return gate
+        if not gate:
+            self.gauge_gate_label.setVisible(False)
+            return gate
+        status = gate.get("status", "unverified")
+        if status == "degraded":
+            reasons = "；".join(gate.get("degraded_reasons") or [])
+            self.gauge_gate_label.setText(
+                f"{i18n.tr('gauge_gate.degraded')}（{reasons}）"
+            )
+            self.gauge_gate_label.setStyleSheet("color: #E00000; font-weight: 600;")
+        elif status == "marginal":
+            warnings = "；".join(gate.get("warnings") or [])
+            self.gauge_gate_label.setText(f"{i18n.tr('gauge_gate.marginal')}（{warnings}）")
+            self.gauge_gate_label.setStyleSheet("color: #D4A017;")
+        elif status == "pass":
+            self.gauge_gate_label.setText(i18n.tr("gauge_gate.pass"))
+            self.gauge_gate_label.setStyleSheet("color: #3E9B68;")
+        else:
+            self.gauge_gate_label.setText(i18n.tr("gauge_gate.unverified"))
+            self.gauge_gate_label.setStyleSheet("color: #888888;")
+        self.gauge_gate_label.setVisible(True)
+        return gate
 
     def _apply_context_standard(self):
-        """当前测量列存在标准版本时，回填其规格限。"""
+        """当前测量列存在标准版本时，回填其规格限并刷新量具状态。"""
         ctx = self._project_context
         col = self.col_combo.currentText().strip() if hasattr(self, "col_combo") else ""
         if ctx is None or not col:
+            self.refresh_gauge_status()
             return
-        record = ctx.standards.current(col)
+        qc = ctx.find_characteristic_by_column(col)
+        record = ctx.standards.current(qc.id) if qc is not None else None
         if record is None:
-            return
-        payload = record.payload
-        for widget, key in ((self.usl_spin, "usl"), (self.lsl_spin, "lsl"),
-                            (self.target_spin, "target")):
-            value = payload.get(key)
-            if value is not None:
-                widget.setValue(float(value))
-        self.standard_object_ref = col
+            record = ctx.standards.current(col)
+        if record is not None:
+            payload = record.payload
+            for widget, key in ((self.usl_spin, "usl"), (self.lsl_spin, "lsl"),
+                                (self.target_spin, "target")):
+                value = payload.get(key)
+                if value is not None:
+                    widget.setValue(float(value))
+            self.standard_object_ref = record.object_ref
+        elif qc is not None:
+            for widget, value in ((self.usl_spin, qc.usl), (self.lsl_spin, qc.lsl),
+                                  (self.target_spin, qc.target)):
+                if value is not None:
+                    widget.setValue(float(value))
+            self.standard_object_ref = qc.id
+        self.refresh_gauge_status()
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -212,6 +280,11 @@ class CapabilityTab(BaseAnalysisTab):
         self.result_label.setFont(QFont(get_ui_font(), 13))
         bottom_layout.addWidget(self.result_label)
 
+        self.gauge_gate_label = QLabel("")
+        self.gauge_gate_label.setWordWrap(True)
+        self.gauge_gate_label.setVisible(False)
+        bottom_layout.addWidget(self.gauge_gate_label)
+
         self.mount_results(bottom_layout)
         splitter.addWidget(bottom)
         splitter.setStretchFactor(0, 3)
@@ -337,6 +410,12 @@ class CapabilityTab(BaseAnalysisTab):
         cap = result.get("capability", {})
         summary = result.get("summary", {})
         normality = result.get("normality", {})
+        gate = self.refresh_gauge_status()
+        if gate:
+            analysis.setdefault("params", {})["characteristic_id"] = gate.get("characteristic_id", "")
+            analysis["gauge_gate"] = gate
+            if isinstance(result, dict):
+                result["gauge_gate"] = gate
 
         col = analysis.get("params", {}).get("column", "")
         if self.df is not None and col:
@@ -398,6 +477,15 @@ class CapabilityTab(BaseAnalysisTab):
                         lines.append("  过程能力良好。")
                     else:
                         lines.append("  过程能力优秀！")
+
+        if gate:
+            lines.append("\n【量具门禁状态】")
+            if gate.get("release_eligible") is False:
+                lines.append(f"  ✗ {i18n.tr('gauge_gate.degraded')}")
+                for reason in gate.get("degraded_reasons") or []:
+                    lines.append(f"    - {reason}")
+            else:
+                lines.append(f"  状态: {gate.get('status', 'unverified')}（允许放行）")
 
         self.result_text.setPlainText("\n".join(lines))
         self.result_text.update()

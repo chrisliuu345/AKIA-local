@@ -38,35 +38,43 @@ class BaseReportEngine:
 
     @staticmethod
     def extract_conclusion(result: dict) -> str:
+        gate = result.get("gauge_gate") if isinstance(result, dict) else None
+        degraded_suffix = ""
+        if isinstance(gate, dict) and gate.get("release_eligible") is False:
+            reasons = "；".join(str(r) for r in (gate.get("degraded_reasons") or []))
+            degraded_suffix = f" [量具门禁降级·仅复核不可放行：{reasons}]" if reasons else " [量具门禁降级·仅复核不可放行]"
         acceptance = result.get("acceptance", {})
         if acceptance.get("message"):
-            return acceptance["message"]
+            return f"{acceptance['message']}{degraded_suffix}"
         cap = result.get("capability", {})
         if cap.get("grade"):
-            return f"{cap['grade']}"
+            return f"{cap['grade']}{degraded_suffix}"
         if "p_value" in result:
-            return i18n.tr("report.significant") if result.get("is_significant") else i18n.tr("report.not_significant")
+            base = i18n.tr("report.significant") if result.get("is_significant") else i18n.tr("report.not_significant")
+            return f"{base}{degraded_suffix}"
         model = result.get("model", {})
         if model:
             r2 = model.get("r_squared", 0)
-            return f"R² = {r2:.3f}"
-        return "-"
+            return f"R² = {r2:.3f}{degraded_suffix}"
+        return degraded_suffix.strip() or "-"
 
     @staticmethod
     def extract_key_result(result: dict) -> str:
+        gate = result.get("gauge_gate") if isinstance(result, dict) else None
+        degraded_tag = "（仅复核·不可放行）" if (isinstance(gate, dict) and gate.get("release_eligible") is False) else ""
         cap = result.get("capability", {})
         if cap:
             cpk = cap.get("cpk", cap.get("ppk", ""))
             grade = cap.get("grade", "")
             if cpk or grade:
-                return f"Cpk={cpk} {grade}"
+                return f"Cpk={cpk} {grade}{degraded_tag}"
         percentages = result.get("percentages", {})
         if percentages.get("grr_pct_tv"):
             return f"GRR%={percentages['grr_pct_tv']}%"
         if "p_value" in result:
             sig = "显著" if result.get("is_significant") else "不显著"
-            return f"p={result['p_value']:.4f} {sig}"
-        return ""
+            return f"p={result['p_value']:.4f} {sig}{degraded_tag}"
+        return degraded_tag
 
     @staticmethod
     def classify_analysis_type(analysis: dict) -> str:

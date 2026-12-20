@@ -40,6 +40,7 @@ THIRD_PARTY_NOTICE = BUILD_DIR / "THIRD_PARTY_NOTICES.md"
 # config/settings.py 基于 __file__ 的路径解析一致
 DATA_DIRS = [
     ("config/knowledge", "config/knowledge"),
+    ("config/standards", "config/standards"),
     ("config/templates", "config/templates"),
     ("config/help", "config/help"),
     ("locales", "locales"),

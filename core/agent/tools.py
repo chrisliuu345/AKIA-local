@@ -167,6 +167,25 @@ def _to_float(value: Any) -> float | None:
     return out if math.isfinite(out) else None
 
 
+def _tool_gauge_gate(context: AgentContext | None, characteristic_id: str | None,
+                     column: str | None) -> dict[str, Any]:
+    """在 Agent/SDK 工具调用中评估绑定特性的量具门禁（无特性上下文时返回空 dict）。"""
+    ctx = getattr(context, "project_context", None) if context is not None else None
+    if ctx is None:
+        return {}
+    candidate = str(characteristic_id or "").strip() or str(column or "").strip()
+    if not candidate:
+        return {}
+    qc = ctx.get_characteristic(candidate) or ctx.find_characteristic_by_column(candidate)
+    if qc is None:
+        return {}
+    from core.gauge_gate import evaluate_gauge_gate
+
+    monitor = (context.extra or {}).get("gauge_monitor") if context is not None else None
+    bundle = ctx.get_characteristic_bundle(qc.id, gauge_monitor=monitor)
+    return evaluate_gauge_gate(bundle).to_dict()
+
+
 @dataclass
 class AgentContext:
     """Agent 可见的软件状态（UI 层组装；无 Qt 依赖）。"""
@@ -418,12 +437,14 @@ def build_default_registry(ctx: AgentContext, *,
                "sample_sizes_column": "P/U 图的样本量列(可选)",
                "columns": "多元图变量列，逗号分隔（mewma/gen_var 用，可选）",
                "lambda_": "MEWMA 平滑参数 r∈(0,1]，默认 0.1（可选）",
-               "subgroup_col": "广义方差图子组列（可选，缺省按 subgroup_size 切块）"},
+               "subgroup_col": "广义方差图子组列（可选，缺省按 subgroup_size 切块）",
+               "characteristic_id": "绑定的质量特性 ID（可选，用于附带量具门禁状态）"},
               category="质量分析", returns="chart_type/cl/ucl/lcl/violations")
     def _run_spc(context: AgentContext, chart_type: str = "imr", sheet: str | None = None,
                  column: str | None = None, subgroup_size: int = 5, usl=None, lsl=None,
                  sample_size=None, sample_sizes_column: str | None = None,
-                 columns=None, lambda_: float = 0.1, subgroup_col: str | None = None):
+                 columns=None, lambda_: float = 0.1, subgroup_col: str | None = None,
+                 characteristic_id: str | None = None):
         kind = "numeric"
         chart = str(chart_type or "imr").lower().strip()
         result: dict
@@ -527,6 +548,13 @@ def build_default_registry(ctx: AgentContext, *,
         lines += _violation_lines(violations)
         if not violations:
             lines.append("未检出判异点（过程受控）")
+        gate = _tool_gauge_gate(context, characteristic_id, col)
+        if gate:
+            data["gauge_gate"] = gate
+            data["release_eligible"] = gate["release_eligible"]
+            if not gate["release_eligible"]:
+                reasons = "；".join(gate.get("degraded_reasons") or [])
+                lines.append(f"⚠ 量具门禁降级（仅供复核，不得放行）：{reasons}")
         return ToolResult("run_spc", data=data, text="\n".join(lines))
 
     @reg.tool("detect_changepoints", "变点检测",
@@ -562,11 +590,13 @@ def build_default_registry(ctx: AgentContext, *,
               "计算 Cp/Cpk/Pp/Ppk、PPM 与能力评级（支持非正态变换）",
               {"sheet": "表名(可选)", "column": "测量列(可选)",
                "usl": "规格上限", "lsl": "规格下限", "target": "目标值(可选)",
-               "subgroup_size": "子组大小(默认5)", "method": "normal/non_normal"},
+               "subgroup_size": "子组大小(默认5)", "method": "normal/non_normal",
+               "characteristic_id": "绑定的质量特性 ID（可选，用于附带量具门禁状态）"},
               category="质量分析", returns="cp/cpk/pp/ppk/ppm/grade")
     def _run_capability(context: AgentContext, sheet: str | None = None,
                         column: str | None = None, usl=None, lsl=None, target=None,
-                        subgroup_size: int = 5, method: str = "normal"):
+                        subgroup_size: int = 5, method: str = "normal",
+                        characteristic_id: str | None = None):
         sheet_name, col, series = _series(context, sheet, column)
         usl_v, lsl_v, target_v = _to_float(usl), _to_float(lsl), _to_float(target)
         if usl_v is None and lsl_v is None:
@@ -601,6 +631,13 @@ def build_default_registry(ctx: AgentContext, *,
                 f"Pp={_fmt(data['pp'])} Ppk={_fmt(data['ppk'])}，"
                 f"不良率 ≈ {_fmt(data['ppm_total'], 1)} PPM，"
                 f"评级 {data['grade']}")
+        gate = _tool_gauge_gate(context, characteristic_id, col)
+        if gate:
+            data["gauge_gate"] = gate
+            data["release_eligible"] = gate["release_eligible"]
+            if not gate["release_eligible"]:
+                reasons = "；".join(gate.get("degraded_reasons") or [])
+                text += f"\n⚠ 量具门禁降级（仅供复核，不得放行）：{reasons}"
         return ToolResult("run_capability", data=data, text=text)
 
     @reg.tool("run_msa_grr", "Gage R&R 量具研究",

@@ -8,7 +8,7 @@
 
 AKIA 是一款开源、本地优先的个人工业工程（IE）与质量分析桌面软件，面向现场改善、质量工程和数据分析工作。它将统计过程控制、测量系统分析、试验设计、可靠性分析、IE 工具和改善案例管理整合在一个离线桌面应用中。
 
-当前版本：v4.7.0。
+当前版本：v4.8.0。
 
 AKIA 不要求账号、订阅或在线激活。数据默认保存在本机；只有在你主动配置云模型、数据库、看板或外部设备时，软件才会建立相应的网络连接。
 
@@ -16,7 +16,7 @@ AKIA 不要求账号、订阅或在线激活。数据默认保存在本机；只
 
 - **IE 工具**：时间研究、OEE、SMED、TPM、线平衡、价值流图、技能约束排班。
 - **统计与质量**：SPC、过程能力、MSA、假设检验、DOE、可靠性、时间序列与预测。
-- **改善闭环**：改善案例、标准版本记录、证据账本、8D、FMEA、控制计划与 PPAP。
+- **改善闭环**：改善案例、标准版本记录、证据账本、8D、FMEA、控制计划与 PPAP；支持质量特性联动规格限/控制限/MSA 结论、可配置量具放行门禁，以及按批次或班次汇总的综合判定视图。
 - **实时分析**：实时 SPC、设备数据接入、产线拓扑、告警与看板。
 - **可复现分析**：已知值测试、抽样决定记录、判定凭证与可独立校验的证据包。
 - **可选 AI 助手**：支持本地 Ollama 和用户自带的 OpenAI 兼容服务，密钥加密保存；提供本地模型调用审计，以及显式启用、仅供人工复核的在线评分与异常辅助。
@@ -36,9 +36,9 @@ Linux 发布包含 AppImage、`.deb` 和 `.rpm`。从 [Releases](https://github.
 AppImage：
 
 ```bash
-sha256sum -c AKIA-4.7.0-x86_64.AppImage.sha256
-chmod +x AKIA-4.7.0-x86_64.AppImage
-./AKIA-4.7.0-x86_64.AppImage
+sha256sum -c AKIA-4.8.0-x86_64.AppImage.sha256
+chmod +x AKIA-4.8.0-x86_64.AppImage
+./AKIA-4.8.0-x86_64.AppImage
 ```
 
 无 FUSE 的环境可使用 `--appimage-extract-and-run` 启动。自行构建请运行 `bash build_appimage.sh`，产物位于 `build/`。
@@ -46,18 +46,18 @@ chmod +x AKIA-4.7.0-x86_64.AppImage
 `.deb` 与 `.rpm`：
 
 ```bash
-sha256sum -c AKIA-4.7.0-amd64.deb.sha256
-sudo apt-get install ./AKIA-4.7.0-amd64.deb
+sha256sum -c AKIA-4.8.0-amd64.deb.sha256
+sudo apt-get install ./AKIA-4.8.0-amd64.deb
 
-sha256sum -c AKIA-4.7.0-x86_64.rpm.sha256
-sudo dnf install ./AKIA-4.7.0-x86_64.rpm
+sha256sum -c AKIA-4.8.0-x86_64.rpm.sha256
+sudo dnf install ./AKIA-4.8.0-x86_64.rpm
 ```
 
 自行构建请先安装 [依赖与发布管理](docs/dependency-management.md) 中的宿主工具，再运行 `bash build_deb_rpm.sh`。产物位于 `dist/`，程序安装到 `/opt/akia`。
 
 ### Windows
 
-下载 `AKIA-Setup-4.7.0.exe`，双击运行。
+下载 `AKIA-Setup-4.8.0.exe`，双击运行。
 或在 Windows 上执行：
 
 ```powershell

@@ -11,8 +11,11 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import QThread, Signal
 
 from config.settings import (
-    FONT_FAMILY, CHART_DPI, MSA_GRR_ACCEPTABLE, MSA_NDC_THRESHOLD, get_setting,
+    FONT_FAMILY, CHART_DPI, MSA_GRR_ACCEPTABLE, MSA_GRR_RELEASE_MAX,
+    MSA_NDC_THRESHOLD, GAUGE_GATE_REQUIRE_MSA, GAUGE_GATE_BLOCK_ONLINE_DRIFT,
+    get_setting,
 )
+from core.i18n import i18n
 from ui.theme import colors as theme_colors
 
 
@@ -69,10 +72,26 @@ class SettingsDialog(QDialog):
         self.grr_accept.setSingleStep(0.01)
         msa_layout.addRow("%GRR 可接受阈值:", self.grr_accept)
 
+        self.grr_release_max = QDoubleSpinBox()
+        self.grr_release_max.setRange(0.05, 1.0)
+        self.grr_release_max.setValue(get_setting("msa_grr_release_max", MSA_GRR_RELEASE_MAX))
+        self.grr_release_max.setSingleStep(0.01)
+        msa_layout.addRow(i18n.tr("settings.msa_grr_release_max"), self.grr_release_max)
+
         self.ndc_spin = QSpinBox()
         self.ndc_spin.setRange(1, 10)
         self.ndc_spin.setValue(get_setting("msa_ndc_threshold", MSA_NDC_THRESHOLD))
         msa_layout.addRow("NDC 阈值:", self.ndc_spin)
+
+        self.gauge_gate_require_msa = QCheckBox(i18n.tr("settings.gauge_gate_require_msa"))
+        self.gauge_gate_require_msa.setChecked(
+            bool(get_setting("gauge_gate_require_msa", GAUGE_GATE_REQUIRE_MSA)))
+        msa_layout.addRow(self.gauge_gate_require_msa)
+
+        self.gauge_gate_block_drift = QCheckBox(i18n.tr("settings.gauge_gate_block_drift"))
+        self.gauge_gate_block_drift.setChecked(
+            bool(get_setting("gauge_gate_block_online_drift", GAUGE_GATE_BLOCK_ONLINE_DRIFT)))
+        msa_layout.addRow(self.gauge_gate_block_drift)
 
         tabs.addTab(msa_tab, "MSA")
 
@@ -395,7 +414,10 @@ class SettingsDialog(QDialog):
             "animations_enabled": self.animations_check.isChecked(),
             "nelson_rules_enabled": self.nelson_check.isChecked(),
             "msa_grr_acceptable": self.grr_accept.value(),
+            "msa_grr_release_max": self.grr_release_max.value(),
             "msa_ndc_threshold": self.ndc_spin.value(),
+            "gauge_gate_require_msa": self.gauge_gate_require_msa.isChecked(),
+            "gauge_gate_block_online_drift": self.gauge_gate_block_drift.isChecked(),
             "alert_min_violations": self.alert_min_spin.value(),
             "alert_popup_enabled": self.alert_popup_check.isChecked(),
             "alert_sound_enabled": self.alert_sound_check.isChecked(),

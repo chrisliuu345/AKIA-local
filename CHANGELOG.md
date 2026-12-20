@@ -4,7 +4,33 @@
 
 有发布提交或版本标签、但没有 GitHub Release 的版本会标明。主线上的 v2.7.0、v2.8.0、v2.9.0、v3.1.0、v3.2.0 和 v4.4.1 没有独立的发布提交、版本标签或 GitHub Release，不单列。
 
-当前版本号见 `config/settings.py` 的 `APP_VERSION`（v4.7.0）。安装包以对应 GitHub Release 的附件为准。
+当前版本号见 `config/settings.py` 的 `APP_VERSION`（v4.8.0）。安装包以对应 GitHub Release 的附件为准。
+
+## v4.8.0 — 2026-12-20
+
+有版本提交，尚无版本标签，也没有 GitHub Release 或安装包附件。
+
+质量特性与批次判定闭环。
+
+### 变更
+
+- 以质量特性为单元打通控制计划行、规格限、控制限与版本化 MSA/GR&R 结论（`msa_conclusion`）绑定，支持控制计划页同屏联动与快捷跳转。
+- 新增无 Qt 依赖的量具放行门禁引擎（`core/gauge_gate.py`）及可配置阈值；量具未达阈值或在线漂移时不改写离线能力与控制图数值，但强制标为“仅复核，不可放行”，并将降级原因写入判定凭证、证据账本、报告导出与 SDK 输出。
+- 新增批次 / 班次综合视图（`core/lot_shift_view.py`、`ui/tabs/lot_shift_tab.py`，Tab `#38`），同屏聚合抽样决定、测量事件、控制图点与判异、未关闭改善案例及量具门禁状态，保持旧版 `.qap` / `.qda` 向后兼容。
+- 落地 ISO 2859-1 / GB/T 2828.1 复核清单契约（`config/standards/aql_review_manifest.json`、`core/sampling_review.py`）与自动门禁升级，抽样界面和证据账本显式标明复核状态，开放 `S-1`–`S-4` 特殊检验水平。
+- 修复 `core/numeric_cache.py` 缓存键身份比对缺陷。
+
+## v4.7.0 — 2026-11-28
+
+有版本提交，尚无 GitHub Release 或安装包附件。
+
+工业工程方法可信度、主窗口拆分与后台线程收口。
+
+### 变更
+
+- 补充标准工时、线平衡率、加权 OEE 与工作抽样样本量四类 IE 已知值验证，打通已确认标准工时到线平衡再到改善案例的证据链。
+- 抽出共用分析执行入口并按职责拆分主窗口（`ui/window/*`），通过 `ui/worker.py` 将重计算、导入导出与项目读写移出界面线程；优化 `.xlsx` 读取、数值列缓存与收益台账 O(1) 查重。
+- 新增 Linux `.deb` 与 `.rpm` 构建脚本（`build_deb_rpm.sh`），并为新增和改动的界面文案接入 `i18n.tr`。
 
 ## v4.6.4 — 2026-11-15
 

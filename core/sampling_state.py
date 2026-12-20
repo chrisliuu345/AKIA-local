@@ -36,6 +36,7 @@ from core.sampling_plan import (
     fingerprint_from_frames,
     scope_key_for,
 )
+from core.sampling_review import describe_plan_verification
 from core.time_utils import parse_iso
 
 logger = logging.getLogger(__name__)
@@ -137,19 +138,26 @@ class SamplingStateManager:
     def select_plan(self, scope_key: str, *, lot_size: int, aql: float = 1.0,
                     level: str = "II", method: str = "random",
                     seed: int | None = None, actor: str = "user",
-                    source_ref: str = "") -> dict[str, Any]:
+                    source_ref: str = "", lot_id: str = "", shift: str = "",
+                    characteristic_id: str = "") -> dict[str, Any]:
         """按当前检验状态查表并登记方案（sampling_plan_selected 入账本）。"""
         state = self.state_for(scope_key)
         plan = SamplingEngine.aql_lookup(
             int(lot_size), float(aql), str(level), inspection=state.state)
+        review = describe_plan_verification(
+            aql=float(plan["aql_actual"]),
+            level=str(plan["level"]),
+            inspection_type=state.state,
+        )
         plan_ref = self._record_plan(scope_key, plan, method)
         decision = SamplingDecision(
             scope_key=str(scope_key).strip(), method=method,
+            lot_id=lot_id, shift=shift, characteristic_id=characteristic_id,
             seed=None if seed is None else int(seed), n=int(plan["sample_size"]),
             aql=float(plan["aql_actual"]), level=str(plan["level"]),
             plan_ref=plan_ref, sampled_at=self._stamp(), actor=actor,
             source_ref=source_ref,
-            note=f"{state.state} 检验方案")
+            note=f"{state.state} 检验方案 · {review['label']}")
         self.decisions.append(decision)
         self._last_decisions[decision.scope_key] = decision
         plan_keys = ("code", "plan_code", "sample_size", "accept", "reject",
@@ -159,9 +167,11 @@ class SamplingStateManager:
             [f"scope:{decision.scope_key}"]
             + ([f"plan:{plan_ref}"] if plan_ref else []),
             payload={"stage": "plan_selected", "decision": decision.to_dict(),
-                     "plan": {k: plan.get(k) for k in plan_keys}})
+                     "plan": {k: plan.get(k) for k in plan_keys},
+                     "standard_review": review})
         return {"plan": plan, "decision": decision,
-                "state": state.state, "plan_ref": plan_ref}
+                "state": state.state, "plan_ref": plan_ref,
+                "standard_review": review}
 
     # ------------------------------------------------------------ 抽样执行
     def sample(self, frame: pd.DataFrame, scope_key: str, *,
@@ -187,8 +197,9 @@ class SamplingStateManager:
 
     # ------------------------------------------------------------ 检验批登记
     def record_lot(self, *, scope_key: str = "", supplier: str = "",
-                   product: str = "", line: str = "", qty: int,
-                   inspected: int, defects: int, decision: str,
+                   product: str = "", line: str = "", shift: str = "",
+                   characteristic_ids: list[str] | None = None,
+                   qty: int, inspected: int, defects: int, decision: str,
                    lot_id: str = "", serious: bool = False,
                    actor: str = "user", at: str = "",
                    raw_ref: str = "") -> dict[str, Any]:
@@ -204,11 +215,17 @@ class SamplingStateManager:
         lot = LotRecord(
             lot_id=lot_id or f"LOT-{stamp.replace(':', '').replace('-', '')}"
                              f"-{uuid.uuid4().hex[:4]}",
-            supplier=supplier, product=product, line=line,
+            supplier=supplier, product=product, line=line, shift=shift,
+            characteristic_ids=list(characteristic_ids or []),
             qty=int(qty), inspected=int(inspected), defects=int(defects),
             decision=decision, serious=bool(serious),
             plan_ref=last_decision.plan_ref if last_decision else "",
             at=stamp, actor=actor, raw_ref=raw_ref)
+        if last_decision is not None:
+            if not last_decision.lot_id:
+                last_decision.lot_id = lot.lot_id
+            if shift and not last_decision.shift:
+                last_decision.shift = lot.shift
         # 转移评估必须包含"本批"：取历史窗口后追加当前批（v4.4.0 B3 修复）
         recent = self.lots_for(key, limit=_TRANSFER_LOOKBACK - 1)
         previous_state = state_obj.state

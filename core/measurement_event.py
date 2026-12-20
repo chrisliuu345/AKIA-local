@@ -167,6 +167,8 @@ class MeasurementEvent:
     device: str = ""
     channel: str = ""
     characteristic_id: str = ""
+    lot_id: str = ""
+    shift: str = ""
     method: str = ""
     ts_start: str = ""
     ts_end: str = ""
@@ -190,6 +192,8 @@ class MeasurementEvent:
         self.device = str(self.device or "").strip()
         self.channel = str(self.channel or "").strip()
         self.characteristic_id = str(self.characteristic_id or "").strip()
+        self.lot_id = str(self.lot_id or "").strip()
+        self.shift = str(self.shift or "").strip()
         self.method = str(self.method or "").strip()
         self.validity_reason = str(self.validity_reason or "").strip()
         self.raw_ref = str(self.raw_ref or "").strip()
@@ -249,6 +253,7 @@ class MeasurementEvent:
                      source_id: str = "", source_name: str = "", method: str = "",
                      confidence: str = "high", validity: str = "valid",
                      validity_reason: str = "", characteristic_id: str = "",
+                     lot_id: str = "", shift: str = "",
                      raw_ref: str = "", recorded_at: str = "",
                      event_id: str = "") -> MeasurementEvent:
         """单设备/单通道样本批 → 一条事件（多通道请用 ``events_from_samples``）。"""
@@ -272,6 +277,8 @@ class MeasurementEvent:
             device=device,
             channel=channel,
             characteristic_id=characteristic_id,
+            lot_id=lot_id,
+            shift=shift,
             method=method,
             ts_start=epoch_to_iso(min(stamps)),
             ts_end=epoch_to_iso(max(stamps)),
@@ -300,6 +307,7 @@ class MeasurementEvent:
                        column: str = "", ts_column: str = "", method: str = "",
                        confidence: str = "high", validity: str = "valid",
                        validity_reason: str = "", characteristic_id: str = "",
+                       lot_id: str = "", shift: str = "",
                        device: str = "", channel: str = "", raw_ref: str = "",
                        recorded_at: str = "", event_id: str = "") -> MeasurementEvent:
         """导入表/工作表 → 一条事件；指纹取整张传入表（与判定凭证同源）。"""
@@ -347,6 +355,8 @@ class MeasurementEvent:
             device=device,
             channel=channel or target,
             characteristic_id=characteristic_id,
+            lot_id=lot_id,
+            shift=shift,
             method=method,
             ts_start=ts_start,
             ts_end=ts_end,
@@ -362,6 +372,7 @@ class MeasurementEvent:
 
     @classmethod
     def from_manual(cls, value: float, *, characteristic_id: str = "",
+                    lot_id: str = "", shift: str = "",
                     method: str = "", device: str = "", channel: str = "",
                     confidence: str = "medium", recorded_at: str = "",
                     validity: str = "valid", validity_reason: str = "",
@@ -377,6 +388,8 @@ class MeasurementEvent:
             device=device,
             channel=channel,
             characteristic_id=characteristic_id,
+            lot_id=lot_id,
+            shift=shift,
             method=method or note,
             ts_start=recorded,
             ts_end=recorded,
@@ -421,7 +434,7 @@ class MeasurementEvent:
 
     # ------------------------------------------------------------ 序列化
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "schema_version": self.schema_version,
             "event_id": self.event_id,
             "source_kind": self.source_kind,
@@ -444,6 +457,11 @@ class MeasurementEvent:
             "parent_event_ids": list(self.parent_event_ids),
             "clock_skew_s": float(self.clock_skew_s),
         }
+        if self.lot_id:
+            payload["lot_id"] = self.lot_id
+        if self.shift:
+            payload["shift"] = self.shift
+        return payload
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> MeasurementEvent:

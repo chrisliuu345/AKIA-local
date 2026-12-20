@@ -72,7 +72,7 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 36px;color:#737373;font-siz
 
 <header class="top">
   <span class="logo">AKIA 使用指南</span>
-  <span class="tag">v4.7.0</span>
+  <span class="tag">v4.8.0</span>
   <span class="meta">离线使用 · 帮助 → 使用指南，或按 F1</span>
 </header>
 
@@ -112,7 +112,7 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 36px;color:#737373;font-siz
 
   <h3>1. 启动</h3>
   <div class="task">
-    <p class="do"><b class="k">操作</b>Linux 运行 <code>AKIA-4.7.0-x86_64.AppImage</code>；Windows 从开始菜单打开。</p>
+    <p class="do"><b class="k">操作</b>Linux 运行 <code>AKIA-4.8.0-x86_64.AppImage</code>；Windows 从开始菜单打开。</p>
     <p class="do"><b class="k">界面</b>左侧为功能侧栏，右侧为欢迎页。</p>
     <p class="do"><b class="k">结果</b>可导入数据、打开项目，或直接进入抽样查表。</p>
   </div>
@@ -143,7 +143,7 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 36px;color:#737373;font-siz
   <h3>4. AQL 抽样查表</h3>
   <div class="task">
     <p class="do"><b class="k">操作</b>侧栏「抽样检验」，保持「AQL 查表」，填写批量与 AQL 后点「查表」。</p>
-    <p class="do"><b class="k">结果</b>给出字码、样本量、Ac / Re。无需先导入工作表。</p>
+    <p class="do"><b class="k">结果</b>给出字码、样本量、Ac / Re 与标准复核状态标记。支持一般水平 I–III 与特殊水平 S-1–S-4，无需先导入工作表。</p>
   </div>
   <figure class="shot">
     <img src="images/sampling.png" alt="抽样检验 AQL 查表结果">
@@ -197,9 +197,10 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 36px;color:#737373;font-siz
   <h3 id="modules-quality">质量分析工具</h3>
   <table>
     <tr><th>页面</th><th>输出要点</th></tr>
-    <tr><td class="k">SPC 控制图</td><td>XBar-R/S、I-MR、P/NP/C/U、CUSUM、EWMA、Laney、Hotelling T² 与判异</td></tr>
-    <tr><td class="k">过程能力</td><td>Cp、Cpk、Pp、Ppk 与直方图</td></tr>
-    <tr><td class="k">MSA</td><td>Gage R&amp;R、偏倚、线性、属性一致性</td></tr>
+    <tr><td class="k">SPC 控制图</td><td>XBar-R/S、I-MR、P/NP/C/U、CUSUM、EWMA、Laney、Hotelling T² 与判异，支持关联质量特性并展示量具门禁状态</td></tr>
+    <tr><td class="k">过程能力</td><td>Cp、Cpk、Pp、Ppk 与直方图；绑定特性量具未达阈值时数值照常复核并标为不可放行</td></tr>
+    <tr><td class="k">MSA</td><td>Gage R&amp;R、偏倚、线性、属性一致性，可将结论绑定写入质量特性标准版本</td></tr>
+    <tr><td class="k">批次 / 班次视图</td><td>按批次或班次同屏汇总抽样决定、测量事件、控制图判异、未关闭改善案例与量具门禁</td></tr>
     <tr><td class="k">假设检验</td><td>t 检验、ANOVA、正态性与方差等</td></tr>
     <tr><td class="k">实验设计 (DOE)</td><td>设计表、效应与 Pareto</td></tr>
     <tr><td class="k">回归分析</td><td>拟合、R² 与残差图</td></tr>
@@ -267,8 +268,8 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 36px;color:#737373;font-siz
   <h2>安装</h2>
   <table>
     <tr><th></th><th>文件</th><th>说明</th></tr>
-    <tr><td class="k">Linux</td><td><code>AKIA-4.7.0-x86_64.AppImage</code></td><td><code>chmod +x</code> 后运行；可用同名 <code>.sha256</code> 校验。</td></tr>
-    <tr><td class="k">Windows</td><td><code>AKIA-Setup-4.7.0.exe</code></td><td>安装后加入开始菜单。</td></tr>
+    <tr><td class="k">Linux</td><td><code>AKIA-4.8.0-x86_64.AppImage</code></td><td><code>chmod +x</code> 后运行；可用同名 <code>.sha256</code> 校验。</td></tr>
+    <tr><td class="k">Windows</td><td><code>AKIA-Setup-4.8.0.exe</code></td><td>安装后加入开始菜单。</td></tr>
   </table>
   <p>发行包已自带运行环境，无需另行安装 Python，也无需联网。</p>
 </section>
@@ -310,7 +311,7 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 36px;color:#737373;font-siz
 </main>
 </div>
 
-<footer>AKIA v4.7.0 · 本指南随软件离线分发（config/help/guide.html）· 菜单「帮助 → 使用指南」或按 F1 打开</footer>
+<footer>AKIA v4.8.0 · 本指南随软件离线分发（config/help/guide.html）· 菜单「帮助 → 使用指南」或按 F1 打开</footer>
 <script>
 (function () {
   var box = document.getElementById("guide-find");

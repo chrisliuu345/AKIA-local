@@ -316,6 +316,10 @@ class ProjectMixin:
                 tab.set_project_context(self.project_context)
                 if hasattr(tab, 'load_from_context'):
                     tab.load_from_context()
+            if tab and hasattr(tab, 'set_gauge_monitor'):
+                tab.set_gauge_monitor(self.gauge_monitor)
+        if hasattr(self, "_refresh_characteristic_views"):
+            self._refresh_characteristic_views()
 
         info = project["manifest"]
         suffix = f" [{info.get('sheet_count', 0)} sheets]" if data_label_suffix else ""

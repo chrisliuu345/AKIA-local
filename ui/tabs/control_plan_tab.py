@@ -1,13 +1,15 @@
 """控制计划 Tab — 工序→特性→规格→测量→控制方法的交互编辑表"""
 
 from PySide6.QtWidgets import (
-    QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QGroupBox,
     QTableWidget, QTableWidgetItem, QHeaderView,
     QFileDialog, QMessageBox, QInputDialog,
 )
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 
+from core.gauge_gate import evaluate_gauge_gate
+from core.i18n import i18n
 from ui.tabs.base_tab import BaseAnalysisTab
 from ui.theme import BUTTON_PRIMARY_STRETCH, BUTTON_SECONDARY
 from ui.theme import colors as theme_colors
@@ -25,6 +27,7 @@ class ControlPlanTab(BaseAnalysisTab):
     def __init__(self, parent=None):
         self._rows: list = []
         self._project_context = None
+        self._gauge_monitor = None
         self._pending_reason = ""
         super().__init__(parent)
         # 单元格逐格提交 → 单个"编辑批次"只落一个标准版本（B7-3 节流）：
@@ -38,6 +41,11 @@ class ControlPlanTab(BaseAnalysisTab):
 
     def set_project_context(self, ctx):
         self._project_context = ctx
+        self.refresh_characteristic_panel()
+
+    def set_gauge_monitor(self, monitor):
+        self._gauge_monitor = monitor
+        self.refresh_characteristic_panel()
 
     def _setup_ui(self):
         theme_colors()
@@ -94,7 +102,48 @@ class ControlPlanTab(BaseAnalysisTab):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.table.setMinimumHeight(300)
         self.table.cellChanged.connect(self._on_cell_changed)
+        self.table.itemSelectionChanged.connect(self.refresh_characteristic_panel)
         layout.addWidget(self.table, 1)
+
+        # v4.8.0：质量特性联动概览面板（规格限 / 控制限 / MSA 结论与量具门禁）
+        qc_group = QGroupBox(i18n.tr("cp.qc_panel_title"))
+        qc_layout = QVBoxLayout(qc_group)
+        qc_layout.setContentsMargins(10, 10, 10, 10)
+        qc_layout.setSpacing(6)
+
+        qc_actions = QHBoxLayout()
+        self.btn_bind_qc = QPushButton(i18n.tr("cp.qc_bind_btn"))
+        self.btn_bind_qc.setStyleSheet(BUTTON_SECONDARY)
+        self.btn_bind_qc.setCursor(Qt.PointingHandCursor)
+        self.btn_bind_qc.clicked.connect(self._bind_selected_row_characteristic)
+        qc_actions.addWidget(self.btn_bind_qc)
+
+        self.btn_jump_msa = QPushButton(i18n.tr("cp.qc_jump_msa"))
+        self.btn_jump_msa.setStyleSheet(BUTTON_SECONDARY)
+        self.btn_jump_msa.clicked.connect(lambda: self._jump_to_tab("msa"))
+        qc_actions.addWidget(self.btn_jump_msa)
+
+        self.btn_jump_spc = QPushButton(i18n.tr("cp.qc_jump_spc"))
+        self.btn_jump_spc.setStyleSheet(BUTTON_SECONDARY)
+        self.btn_jump_spc.clicked.connect(lambda: self._jump_to_tab("spc"))
+        qc_actions.addWidget(self.btn_jump_spc)
+
+        self.btn_jump_cap = QPushButton(i18n.tr("cp.qc_jump_cap"))
+        self.btn_jump_cap.setStyleSheet(BUTTON_SECONDARY)
+        self.btn_jump_cap.clicked.connect(lambda: self._jump_to_tab("capability"))
+        qc_actions.addWidget(self.btn_jump_cap)
+        qc_actions.addStretch()
+        qc_layout.addLayout(qc_actions)
+
+        self.qc_summary_label = QLabel(i18n.tr("cp.qc_none"))
+        self.qc_summary_label.setWordWrap(True)
+        qc_layout.addWidget(self.qc_summary_label)
+
+        self.qc_gate_label = QLabel("")
+        self.qc_gate_label.setWordWrap(True)
+        self.qc_gate_label.setVisible(False)
+        qc_layout.addWidget(self.qc_gate_label)
+        layout.addWidget(qc_group)
 
     def _new_default(self):
         self._rows = [
@@ -286,6 +335,137 @@ class ControlPlanTab(BaseAnalysisTab):
                 f"已生成 {len(spc_items)} 个 SPC 监控项，但未能同步到 SPC Tab。\n"
                 "请手动打开 SPC Tab 后重试。")
 
+    def _selected_row_index(self) -> int:
+        row = self.table.currentRow()
+        if 0 <= row < len(self._rows):
+            return row
+        return 0 if self._rows else -1
+
+    def _jump_to_tab(self, tab_key: str) -> None:
+        from ui._tab_registry import TAB_INDEX
+
+        win = self.window()
+        idx = TAB_INDEX.get(tab_key)
+        if idx is not None and hasattr(win, "_switch_tab"):
+            win._switch_tab(idx)
+
+    def _bind_selected_row_characteristic(self):
+        """把当前选中的控制计划行绑定到质量特性，并可录入/同步规格限与量具 ID。"""
+        ctx = self._project_context
+        if ctx is None:
+            QMessageBox.warning(self, "无项目上下文", "请先保存/加载一个 .qap 项目")
+            return None
+        idx = self._selected_row_index()
+        if idx < 0:
+            return None
+        row_dict = self.rows_as_dicts()[idx]
+        row_key = ctx._cp_row_key(row_dict, idx)
+        existing = ctx.find_characteristic_by_cp_row(row_dict, idx)
+        default_id = existing.id if existing else f"QC-{idx + 1:03d}"
+        qc_id, ok = QInputDialog.getText(
+            self,
+            i18n.tr("cp.qc_bind_btn"),
+            "质量特性 ID（对应列/规格/控制限/MSA 绑定键）:",
+            text=default_id,
+        )
+        if not ok or not str(qc_id or "").strip():
+            return None
+        default_col = (existing.data_source if existing else "") or row_dict.get("特性(产品/过程)", "")
+        data_source, ok2 = QInputDialog.getText(
+            self,
+            i18n.tr("cp.qc_bind_btn"),
+            "对应数据列名（留空使用特性名）:",
+            text=default_col,
+        )
+        if not ok2:
+            return None
+        qc = ctx.bind_control_plan_characteristic(
+            row_key,
+            str(qc_id).strip(),
+            name=row_dict.get("特性(产品/过程)", "") or str(qc_id).strip(),
+            process=row_dict.get("工序名称", "") or row_dict.get("工序编号", ""),
+            data_source=str(data_source or "").strip(),
+            spc_method=row_dict.get("控制方法", ""),
+            change_reason="控制计划绑定质量特性",
+            changed_by="user",
+        )
+        self.refresh_characteristic_panel()
+        return qc
+
+    def get_selected_characteristic_bundle(self) -> dict | None:
+        """返回当前选中控制计划行对应的特性聚合包（供界面展示与测试断言）。"""
+        ctx = self._project_context
+        if ctx is None or not self._rows:
+            return None
+        idx = self._selected_row_index()
+        if idx < 0:
+            return None
+        row_dict = self.rows_as_dicts()[idx]
+        qc = ctx.find_characteristic_by_cp_row(row_dict, idx)
+        if qc is None:
+            return None
+        return ctx.get_characteristic_bundle(qc.id, gauge_monitor=self._gauge_monitor)
+
+    def refresh_characteristic_panel(self) -> None:
+        """刷新选中控制计划行的规格限、控制限与量具/MSA 结论展示。"""
+        if not hasattr(self, "qc_summary_label"):
+            return
+        ctx = self._project_context
+        if ctx is None or not self._rows:
+            self.qc_summary_label.setText(i18n.tr("cp.qc_none"))
+            self.qc_gate_label.setVisible(False)
+            return
+        bundle = self.get_selected_characteristic_bundle()
+        if bundle is None:
+            self.qc_summary_label.setText(i18n.tr("cp.qc_unbound"))
+            self.qc_gate_label.setVisible(False)
+            return
+
+        qc_dict = bundle.get("characteristic") or {}
+        spec = bundle.get("spec_limit") or {}
+        ctrl = bundle.get("control_limit") or {}
+        msa = bundle.get("msa_conclusion") or {}
+
+        spec_text = (
+            f"USL={spec.get('usl')} / LSL={spec.get('lsl')} / Target={spec.get('target')}"
+            if spec else "未设置"
+        )
+        ctrl_text = (
+            f"UCL={ctrl.get('ucl')} / CL={ctrl.get('cl')} / LCL={ctrl.get('lcl')}"
+            f"（{ctrl.get('chart_type', '')}）"
+            if ctrl else "未设置"
+        )
+        if msa:
+            msa_parts = [msa.get("method", "MSA")]
+            if msa.get("grr_pct_tv") is not None:
+                msa_parts.append(f"%GRR={msa['grr_pct_tv']:.2f}%")
+            if msa.get("ndc") is not None:
+                msa_parts.append(f"ndc={msa['ndc']}")
+            if msa.get("acceptance_message"):
+                msa_parts.append(str(msa["acceptance_message"]))
+            msa_text = " · ".join(msa_parts)
+        else:
+            msa_text = "尚无 MSA/GR&R 结论"
+
+        self.qc_summary_label.setText(
+            f"特性：{bundle['characteristic_id']}（{qc_dict.get('name', '')} · 列={qc_dict.get('data_source') or '-'}）\n"
+            f"规格限：{spec_text}\n"
+            f"控制限：{ctrl_text}\n"
+            f"最近 MSA：{msa_text}"
+        )
+
+        gate = evaluate_gauge_gate(bundle)
+        self.qc_gate_label.setText(gate.summary_text())
+        if gate.status == "degraded":
+            self.qc_gate_label.setStyleSheet("color: #E00000; font-weight: 600;")
+        elif gate.status == "marginal":
+            self.qc_gate_label.setStyleSheet("color: #D4A017;")
+        elif gate.status == "pass":
+            self.qc_gate_label.setStyleSheet("color: #3E9B68;")
+        else:
+            self.qc_gate_label.setStyleSheet("color: #888888;")
+        self.qc_gate_label.setVisible(True)
+
     def _rebuild_table(self):
         self.table.blockSignals(True)
         self.table.setRowCount(len(self._rows))
@@ -294,3 +474,4 @@ class ControlPlanTab(BaseAnalysisTab):
                 self.table.setItem(i, j, QTableWidgetItem(str(val)))
         self.table.blockSignals(False)
         self._sync_context()
+        self.refresh_characteristic_panel()

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 
+from core.gauge_gate import extract_msa_metrics
 from core.i18n import i18n
 from ui.tabs.base_tab import BaseAnalysisTab
 from ui.theme import BUTTON_SECONDARY, BUTTON_PRIMARY_STRETCH
@@ -30,8 +31,69 @@ class MSATab(BaseAnalysisTab):
     def __init__(self, parent=None):
         self._gauge_monitor = None
         self._gauge_submit = None
+        self._project_context = None
         super().__init__(parent)
         self._setup_ui()
+
+    def set_project_context(self, ctx):
+        self._project_context = ctx
+        self.refresh_characteristics()
+
+    def refresh_characteristics(self):
+        """刷新可选质量特性下拉列表。"""
+        if not hasattr(self, "qc_combo"):
+            return
+        current = self.qc_combo.currentData()
+        self.qc_combo.blockSignals(True)
+        self.qc_combo.clear()
+        self.qc_combo.addItem(i18n.tr("msa.qc_none"), "")
+        if self._project_context is not None:
+            for qc in self._project_context.characteristics:
+                label = f"{qc.id} · {qc.name}" if qc.name else qc.id
+                self.qc_combo.addItem(label, qc.id)
+        if current:
+            idx = self.qc_combo.findData(current)
+            if idx >= 0:
+                self.qc_combo.setCurrentIndex(idx)
+        self.qc_combo.blockSignals(False)
+
+    def _on_bind_qc_clicked(self) -> None:
+        self.bind_conclusion_to_characteristic()
+
+    def bind_conclusion_to_characteristic(self, qc_id: str = "", *, reason: str = ""):
+        """把当前 MSA/GR&R 结论绑定到指定质量特性（写入标准版本与账本）。"""
+        ctx = self._project_context
+        if ctx is None:
+            QMessageBox.warning(self, "无项目上下文", "请先保存/加载一个 .qap 项目")
+            return None
+        if not self.current_result:
+            QMessageBox.warning(self, "尚无分析结果", "请先运行一次 MSA/GR&R 分析")
+            return None
+        target_qc = str(qc_id or self.qc_combo.currentData() or "").strip()
+        if not target_qc:
+            col = self.measure_col.currentText().strip() if hasattr(self, "measure_col") else ""
+            matched = ctx.find_characteristic_by_column(col) if col else None
+            target_qc = matched.id if matched is not None else ""
+        if not target_qc:
+            QMessageBox.warning(self, "未选择特性", "请先在「关联特性」中选择一个质量特性")
+            return None
+        metrics = extract_msa_metrics(self.current_result.get("result") or {})
+        method = str(self.current_result.get("analysis_type") or metrics["method"])
+        record = ctx.record_msa_conclusion(
+            target_qc,
+            method=method,
+            grr_pct_tv=metrics["grr_pct_tv"],
+            grr_pct_tol=metrics["grr_pct_tol"],
+            ndc=metrics["ndc"],
+            acceptance_status=metrics["acceptance_status"],
+            acceptance_message=metrics["acceptance_message"],
+            change_reason=reason or f"MSA ({method}) 结论绑定",
+            changed_by="user",
+        )
+        win = self.window()
+        if hasattr(win, "_refresh_characteristic_views"):
+            win._refresh_characteristic_views()
+        return record
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -59,6 +121,15 @@ class MSATab(BaseAnalysisTab):
 
         self.measure_col = QComboBox()
         config_layout.addRow("测量列:", self.measure_col)
+
+        self.qc_combo = QComboBox()
+        self.qc_combo.addItem(i18n.tr("msa.qc_none"), "")
+        config_layout.addRow(i18n.tr("msa.qc_label"), self.qc_combo)
+
+        self.bind_qc_btn = QPushButton(i18n.tr("msa.bind_btn"))
+        self.bind_qc_btn.setStyleSheet(BUTTON_SECONDARY)
+        self.bind_qc_btn.clicked.connect(self._on_bind_qc_clicked)
+        config_layout.addRow(self.bind_qc_btn)
 
         self.gauge_online_btn = QPushButton("量具在线监控")
         self.gauge_online_btn.setStyleSheet(BUTTON_SECONDARY)

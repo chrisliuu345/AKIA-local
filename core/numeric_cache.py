@@ -83,19 +83,21 @@ def cached_numeric(df: pd.DataFrame, column: str | int) -> pd.Series:
     """
     key, series = _column_series(df, column)
     cache = _bucket(df)
-    token = id(series.array)
+    # 直接比对 Series 底层数组对象身份（series.array 每次访问会新建临时包装对象，
+    # 其 id 既可能两次不同导致漏缓存，也可能在列替换后地址复用导致命中旧值）。
+    raw_values = series._values
     hit = cache.get(key)
     if (
         isinstance(hit, tuple)
         and len(hit) == 2
-        and hit[0] == token
+        and hit[0] is raw_values
         and hit[1].index.equals(series.index)
     ):
         # 返回副本：调用方就地改值不能写回缓存。
         return hit[1].copy()
     converted = pd.to_numeric(series, errors="coerce")
     if _worth_caching(series, converted):
-        cache[key] = (token, converted.copy())
+        cache[key] = (raw_values, converted.copy())
     return converted
 
 

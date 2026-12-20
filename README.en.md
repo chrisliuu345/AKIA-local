@@ -8,7 +8,7 @@
 
 AKIA is an open-source, local-first desktop application for personal industrial engineering (IE) and quality analysis. It brings statistical process control, measurement system analysis, design of experiments, reliability, IE methods, and improvement-case management into one offline desktop workspace.
 
-Current version: v4.7.0.
+Current version: v4.8.0.
 
 AKIA requires no account, subscription, or online activation. Data stays on your machine by default; network connections are made only when you explicitly configure a cloud model, database, dashboard, or external device.
 
@@ -16,7 +16,7 @@ AKIA requires no account, subscription, or online activation. Data stays on your
 
 - **IE toolkit**: time study, OEE, SMED, TPM, line balancing, value-stream mapping, and skill-constrained scheduling.
 - **Statistics and quality**: SPC, process capability, MSA, hypothesis testing, DOE, reliability, time series, and forecasting.
-- **Improvement workflow**: improvement cases, standard versioning, evidence ledgers, 8D, FMEA, control plans, and PPAP.
+- **Improvement workflow**: improvement cases, standard versioning, evidence ledgers, 8D, FMEA, control plans, and PPAP; links quality characteristics with specifications, control limits, and MSA conclusions, enforces configurable gauge release gating, and provides a consolidated lot/shift judgement view.
 - **Live analysis**: live SPC, device data ingestion, line topology, alerts, and dashboards.
 - **Reproducible results**: known-value tests, recorded sampling decisions, conclusion credentials, and independently verifiable evidence packs.
 - **Optional AI assistant**: local Ollama or user-supplied OpenAI-compatible services, encrypted credentials, local model-call auditing, and explicitly enabled online scoring and anomaly assistance that remains advisory pending human review.
@@ -36,9 +36,9 @@ A Linux release includes an AppImage, a `.deb`, and a `.rpm`. Download the packa
 AppImage:
 
 ```bash
-sha256sum -c AKIA-4.7.0-x86_64.AppImage.sha256
-chmod +x AKIA-4.7.0-x86_64.AppImage
-./AKIA-4.7.0-x86_64.AppImage
+sha256sum -c AKIA-4.8.0-x86_64.AppImage.sha256
+chmod +x AKIA-4.8.0-x86_64.AppImage
+./AKIA-4.8.0-x86_64.AppImage
 ```
 
 On systems without FUSE, launch with `--appimage-extract-and-run`. To build the AppImage yourself, run `bash build_appimage.sh`; output is written to `build/`.
@@ -46,11 +46,11 @@ On systems without FUSE, launch with `--appimage-extract-and-run`. To build the 
 `.deb` and `.rpm`:
 
 ```bash
-sha256sum -c AKIA-4.7.0-amd64.deb.sha256
-sudo apt-get install ./AKIA-4.7.0-amd64.deb
+sha256sum -c AKIA-4.8.0-amd64.deb.sha256
+sudo apt-get install ./AKIA-4.8.0-amd64.deb
 
-sha256sum -c AKIA-4.7.0-x86_64.rpm.sha256
-sudo dnf install ./AKIA-4.7.0-x86_64.rpm
+sha256sum -c AKIA-4.8.0-x86_64.rpm.sha256
+sudo dnf install ./AKIA-4.8.0-x86_64.rpm
 ```
 
 Install the host tools in [Dependency and release management](docs/dependency-management.md), then run `bash build_deb_rpm.sh`. Output is written to `dist/`, and the program is installed under `/opt/akia`.

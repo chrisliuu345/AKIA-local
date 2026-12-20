@@ -40,7 +40,7 @@ def test_registry_and_sidebar_wiring():
     assert entry[3] == "ui.tabs.predictive_tab"
     assert TAB_INDEX["predictive"] == 37
     assert TAB_COUNT >= 37
-    assert _PLUGIN_TAB_START == 38       # 插件 Tab 自动顺延
+    assert _PLUGIN_TAB_START == max(INDEX_MAP) + 1       # 插件 Tab 自动顺延
 
     from ui.sidebar import CATEGORIES
     quality = next(c for c in CATEGORIES if c["key"] == "sidebar.quality_tools")

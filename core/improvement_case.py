@@ -84,6 +84,9 @@ class ImprovementCase:
     updated_at: str = field(default_factory=now_iso)
     owner: str = ""
     product: str = ""
+    lot_id: str = ""
+    shift: str = ""
+    characteristic_id: str = ""
     problem_statement: str = ""
     target: str = ""
     due_date: str = ""
@@ -120,9 +123,10 @@ class ImprovementCase:
         self.reopen_count = int(self.reopen_count)
         if self.reopen_count < 0:
             raise ValueError("reopen_count 不能为负")
-        for name in ("title", "owner", "product", "problem_statement", "target",
+        for name in ("title", "owner", "product", "lot_id", "shift",
+                     "characteristic_id", "problem_statement", "target",
                      "due_date", "standard_draft", "closed_at", "close_reason"):
-            setattr(self, name, str(getattr(self, name) or ""))
+            setattr(self, name, str(getattr(self, name) or "").strip())
         self.id = str(self.id)
         self.created_at = str(self.created_at or now_iso())
         self.updated_at = str(self.updated_at or self.created_at)
@@ -284,7 +288,7 @@ class ImprovementCase:
 
     # ---------------------------------------------------------------- 序列化
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "schema_version": self.schema_version,
             "id": self.id,
             "title": self.title,
@@ -310,6 +314,13 @@ class ImprovementCase:
             "evidence_required": bool(self.evidence_required),
             "reopen_history": [dict(item) for item in self.reopen_history],
         }
+        if self.lot_id:
+            payload["lot_id"] = self.lot_id
+        if self.shift:
+            payload["shift"] = self.shift
+        if self.characteristic_id:
+            payload["characteristic_id"] = self.characteristic_id
+        return payload
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> ImprovementCase:

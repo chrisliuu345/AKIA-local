@@ -1,0 +1,36 @@
+{
+  "schema_version": "1",
+  "standard": "ISO 2859-1:1999 / GB/T 2828.1-2003",
+  "full_text_review": {
+    "status": "unverified",
+    "standard_edition": "",
+    "reviewer": "",
+    "reviewed_at": "",
+    "verified_tables": [],
+    "verified_aql_columns": [],
+    "verified_levels": [],
+    "transfer_rules_verified": false,
+    "notes": "当前已完成 96 格 MIT 独立参考实现交叉核对；待在持有 ISO 2859-1 / GB/T 2828.1 合法标准文本的环境中逐格复核完整 21 列 AQL、特殊检验水平 S-1~S-4 及转移规则后回填。"
+  },
+  "cross_check_reference": {
+    "source": "drmcoder/aql-sample-size",
+    "commit": "ee12b8d3a720d394a5fdb9b750047462e5200a2d",
+    "license": "MIT",
+    "covered_tables": [
+      "normal"
+    ],
+    "covered_aqls": [
+      0.65,
+      1.0,
+      1.5,
+      2.5,
+      4.0,
+      6.5
+    ],
+    "covered_levels": [
+      "II"
+    ],
+    "direct_cells": 54,
+    "arrow_cells": 42
+  }
+}

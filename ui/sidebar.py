@@ -70,6 +70,7 @@ CATEGORIES = [
         "key": "sidebar.sampling_tools",
         "items": [
             (26, "sidebar.sampling"),
+            (38, "sidebar.lot_shift"),
         ],
     },
     {

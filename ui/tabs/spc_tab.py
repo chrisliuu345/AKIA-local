@@ -19,6 +19,7 @@ from PySide6.QtGui import QFont
 
 from analysis.spc import xbar_r, xbar_s, imr, p_chart, np_chart, c_chart, u_chart, cusum, ewma, laney, hotelling
 from output.chart_engine import create_control_chart
+from core.gauge_gate import evaluate_gauge_gate
 from core.i18n import i18n
 from core.streaming.live_spc import LiveSPC
 from ui.tabs.base_tab import BaseAnalysisTab
@@ -30,12 +31,65 @@ class SPCTab(BaseAnalysisTab):
 
     def __init__(self, parent=None):
         self._project_context = None
+        self._gauge_monitor = None
         self._cp_monitoring_list: list = []
+        self.characteristic_id = ""
+        self.last_gauge_gate: dict[str, Any] = {}
         super().__init__(parent)
         self._setup_ui()
 
     def set_project_context(self, ctx):
         self._project_context = ctx
+        self.refresh_gauge_status()
+
+    def set_gauge_monitor(self, monitor):
+        self._gauge_monitor = monitor
+        self.refresh_gauge_status()
+
+    def _resolve_characteristic(self):
+        ctx = self._project_context
+        if ctx is None:
+            return None
+        col = self.col_combo.currentText().strip() if hasattr(self, "col_combo") else ""
+        if not col:
+            return None
+        return ctx.find_characteristic_by_column(col)
+
+    def evaluate_current_gauge_gate(self) -> dict[str, Any]:
+        ctx = self._project_context
+        qc = self._resolve_characteristic()
+        if ctx is None or qc is None:
+            self.characteristic_id = ""
+            return {}
+        self.characteristic_id = qc.id
+        bundle = ctx.get_characteristic_bundle(qc.id, gauge_monitor=self._gauge_monitor)
+        return evaluate_gauge_gate(bundle).to_dict()
+
+    def refresh_gauge_status(self) -> dict[str, Any]:
+        gate = self.evaluate_current_gauge_gate()
+        self.last_gauge_gate = gate
+        if not hasattr(self, "gauge_gate_label"):
+            return gate
+        if not gate:
+            self.gauge_gate_label.setVisible(False)
+            return gate
+        status = gate.get("status", "unverified")
+        if status == "degraded":
+            reasons = "；".join(gate.get("degraded_reasons") or [])
+            self.gauge_gate_label.setText(f"{i18n.tr('gauge_gate.degraded')}（{reasons}）")
+            self.gauge_gate_label.setStyleSheet("color: #E00000; font-weight: 600;")
+        elif status == "marginal":
+            warnings = "；".join(gate.get("warnings") or [])
+            self.gauge_gate_label.setText(f"{i18n.tr('gauge_gate.marginal')}（{warnings}）")
+            self.gauge_gate_label.setStyleSheet("color: #D4A017;")
+        elif status == "pass":
+            self.gauge_gate_label.setText(i18n.tr("gauge_gate.pass"))
+            self.gauge_gate_label.setStyleSheet("color: #3E9B68;")
+        else:
+            self.gauge_gate_label.setText(i18n.tr("gauge_gate.unverified"))
+            self.gauge_gate_label.setStyleSheet("color: #888888;")
+        self.gauge_gate_label.setVisible(True)
+        return gate
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -62,6 +116,7 @@ class SPCTab(BaseAnalysisTab):
         config_layout.addRow(i18n.tr("spc.chart_type"), self.chart_type_combo)
 
         self.col_combo = QComboBox()
+        self.col_combo.currentTextChanged.connect(lambda *_: self.refresh_gauge_status())
         config_layout.addRow(i18n.tr("spc.measure_col"), self.col_combo)
 
         self.sheet_combo = QComboBox()
@@ -277,6 +332,11 @@ class SPCTab(BaseAnalysisTab):
         self.result_label = QLabel(i18n.tr("spc.result"))
         self.result_label.setFont(QFont(get_ui_font(), 13))
         bottom_layout.addWidget(self.result_label)
+
+        self.gauge_gate_label = QLabel("")
+        self.gauge_gate_label.setWordWrap(True)
+        self.gauge_gate_label.setVisible(False)
+        bottom_layout.addWidget(self.gauge_gate_label)
 
         self.mount_results(bottom_layout)
         splitter.addWidget(bottom)
@@ -573,6 +633,7 @@ class SPCTab(BaseAnalysisTab):
                        and "ucl" in chart and "lcl" in chart]
         # 多图分析（如 XBar-R 的均值图 + 极差图）全部记录（B7-3）：
         # 主图沿用既有对象引用（向后兼容），其余子图加 ":<图表键>" 后缀区分
+        qc = self._resolve_characteristic()
         for index, (chart_key, chart) in enumerate(chart_items):
             ref = (f"{col}:{chart_type}" if index == 0
                    else f"{col}:{chart_type}:{chart_key}")
@@ -584,6 +645,15 @@ class SPCTab(BaseAnalysisTab):
                 change_reason=text, changed_by="user")
             if len(ctx.standards) > before:
                 created.append(record)
+            if index == 0 and qc is not None:
+                before_qc = len(ctx.standards)
+                qc_rec = ctx.record_characteristic_control_limit(
+                    qc.id, cl=chart.get("cl"), ucl=chart.get("ucl"),
+                    lcl=chart.get("lcl"), chart_type=chart_type,
+                    subgroup_size=params.get("subgroup_size"),
+                    change_reason=text, changed_by="user")
+                if len(ctx.standards) > before_qc:
+                    created.append(qc_rec)
         self.standard_object_ref = col
         if created:
             QMessageBox.information(
@@ -650,6 +720,12 @@ class SPCTab(BaseAnalysisTab):
             analysis = self.current_result
         result = analysis.get("result", {})
         chart_type = analysis.get("analysis_type", "")
+        gate = self.refresh_gauge_status()
+        if gate:
+            analysis.setdefault("params", {})["characteristic_id"] = gate.get("characteristic_id", "")
+            analysis["gauge_gate"] = gate
+            if isinstance(result, dict):
+                result["gauge_gate"] = gate
 
         self._render_chart(result, chart_type)
 
@@ -727,6 +803,15 @@ class SPCTab(BaseAnalysisTab):
                 lines.append(f"\n判异点: {len(vios)} 个")
                 for v in vios[:10]:
                     lines.append(f"  点{v.get('point', '')}: {v.get('desc', v.get('type', ''))}")
+
+        if gate:
+            lines.append("\n【量具门禁状态】")
+            if gate.get("release_eligible") is False:
+                lines.append(f"  ✗ {i18n.tr('gauge_gate.degraded')}")
+                for reason in gate.get("degraded_reasons") or []:
+                    lines.append(f"    - {reason}")
+            else:
+                lines.append(f"  状态: {gate.get('status', 'unverified')}（允许放行）")
 
         self.result_text.setPlainText("\n".join(lines))
         self.result_text.update()

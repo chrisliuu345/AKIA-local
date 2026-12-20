@@ -12,6 +12,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from core.sampling_engine import SamplingEngine  # noqa: E402
+from core.sampling_review import (  # noqa: E402
+    DEFAULT_MANIFEST_PATH,
+    load_aql_review_manifest,
+    validate_review_manifest,
+)
 
 REFERENCE = ROOT / "tests" / "fixtures" / "aql_reference_mit.json"
 LOTS = {
@@ -27,7 +32,12 @@ def _reference_key(value: float) -> str:
     return str(int(value)) if float(value).is_integer() else str(value)
 
 
-def compare(reference_path: str | Path = REFERENCE) -> dict:
+def compare(
+    reference_path: str | Path = REFERENCE,
+    *,
+    manifest_path: str | Path = DEFAULT_MANIFEST_PATH,
+    strict_full_review: bool = False,
+) -> dict:
     payload = json.loads(Path(reference_path).read_text(encoding="utf-8"))
     mismatches = []
     arrow_cells = []
@@ -62,8 +72,13 @@ def compare(reference_path: str | Path = REFERENCE) -> dict:
                     "actual_sample_size": result["sample_size"],
                     "reference_sample_size": expected_sample,
                 })
+    manifest = load_aql_review_manifest(manifest_path)
+    manifest_errors = validate_review_manifest(
+        manifest, strict_full_review=strict_full_review
+    )
+    review_meta = dict(manifest.get("full_text_review") or {})
     return {
-        "ok": not mismatches,
+        "ok": (not mismatches) and (not manifest_errors),
         "source": payload["_source"],
         "source_commit": payload["_commit"],
         "direct_cells_checked": checked,
@@ -72,15 +87,30 @@ def compare(reference_path: str | Path = REFERENCE) -> dict:
         "arrow_accept_mismatches": sum(
             item["actual"] != item["reference"] for item in arrow_cells),
         "arrow_note": payload["_note"],
+        "review_manifest_status": str(review_meta.get("status") or "unverified"),
+        "review_manifest_errors": manifest_errors,
+        "review_reviewer": str(review_meta.get("reviewer") or ""),
+        "review_standard_edition": str(review_meta.get("standard_edition") or ""),
+        "review_reviewed_at": str(review_meta.get("reviewed_at") or ""),
     }
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="AQL 独立参考表交叉核对")
+    parser = argparse.ArgumentParser(description="AQL 独立参考表交叉核对与复核清单门禁")
     parser.add_argument("--reference", default=str(REFERENCE))
+    parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST_PATH))
+    parser.add_argument(
+        "--strict-full-review",
+        action="store_true",
+        help="要求已完成 ISO 2859-1 / GB/T 2828.1 完整标准原文复核",
+    )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
-    result = compare(args.reference)
+    result = compare(
+        args.reference,
+        manifest_path=args.manifest,
+        strict_full_review=args.strict_full_review,
+    )
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
     else:
@@ -90,8 +120,14 @@ def main(argv: list[str] | None = None) -> int:
               f"不一致: {len(result['direct_mismatches'])}")
         print(f"  箭头单元格: {len(result['arrow_cells'])}（参考库未实现样本量迁移）")
         print(f"  其中 Ac/Re 差异: {result['arrow_accept_mismatches']}")
+        print(f"  标准原文复核清单状态: {result['review_manifest_status']}")
+        if result["review_reviewer"]:
+            print(f"  核对人: {result['review_reviewer']} · "
+                  f"{result['review_standard_edition']} ({result['review_reviewed_at']})")
         for item in result["direct_mismatches"]:
             print(f"  - {item}")
+        for err in result["review_manifest_errors"]:
+            print(f"  - [manifest] {err}")
     return 0 if result["ok"] else 1
 
 

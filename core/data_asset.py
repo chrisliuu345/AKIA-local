@@ -126,7 +126,12 @@ def export_data_asset(dest: str | Path, *, raw_data: dict[str, pd.DataFrame] | N
         "standard_times": [record for record in standard_records
                            if record.get("object_type") == "standard_time"],
         # 后续领域记录在同一契约内增加命名段，保持旧读取器可忽略扩展。
-        "extensions": {},
+        "extensions": {
+            "msa_conclusions": [
+                record for record in standard_records
+                if record.get("object_type") == "msa_conclusion"
+            ],
+        },
     }
     entries["assets.json"] = _json_bytes(assets)
 

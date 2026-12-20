@@ -46,6 +46,8 @@ EVENT_TYPES = (
     "gauge_drift_alerted",
     "benefit_recorded",
     "benefit_recomputed",
+    # v4.8.0：质量特性量具门禁降级留痕
+    "gauge_gate_degraded",
 )
 
 

@@ -87,6 +87,20 @@ def test_token_stays_out_of_url_and_reconnects(html):
     assert "location.reload" not in html
 
 
+def test_dashboard_script_never_reads_token_from_url(html):
+    script = re.findall(r"<script>(.*?)</script>", html, re.S)[0]
+    strip = re.search(r'if \(location\.search\.includes\("token="\)\) \{.*?\n\}', script, re.S)
+    assert strip is not None, "地址栏 token= 清理块缺失"
+    block = strip.group(0)
+    assert 'clean.searchParams.delete("token");' in block and "history.replaceState(" in block
+    assert not re.search(r"searchParams\.(get|getAll|has)\b|fetch\(|WebSocket", block)
+    rest = script.replace(block, "", 1)
+    for pat in (r"location\.search", r"location\.hash", r"URLSearchParams",
+                r"searchParams\.(get|getAll|has)\b", r"document\.cookie",
+                r"\bTOKEN\b", r"[?&]token=", r"""credentials\s*:\s*["']omit["']"""):
+        assert not re.search(pat, rest), pat
+
+
 def test_js_braces_balanced(html):
     """轻量语法兜底 — <script> 内花括号/圆括号配平（防止手改破坏页面）。"""
     script = re.findall(r"<script>(.*?)</script>", html, re.S)[0]

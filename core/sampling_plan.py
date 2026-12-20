@@ -53,6 +53,8 @@ class LotRecord:
     supplier: str = ""
     product: str = ""
     line: str = ""
+    shift: str = ""
+    characteristic_ids: list[str] = field(default_factory=list)
     qty: int = 0
     inspected: int = 0
     defects: int = 0
@@ -70,8 +72,13 @@ class LotRecord:
         self.lot_id = _clean_text(self.lot_id)
         if not self.lot_id:
             raise ValueError("检验批 lot_id 不能为空")
-        for name in ("supplier", "product", "line", "plan_ref", "actor", "raw_ref"):
+        for name in ("supplier", "product", "line", "shift", "plan_ref", "actor", "raw_ref"):
             setattr(self, name, _clean_text(getattr(self, name)))
+        if not isinstance(self.characteristic_ids, (list, tuple)):
+            raise ValueError("characteristic_ids 必须为字符串列表")
+        self.characteristic_ids = [
+            _clean_text(item) for item in self.characteristic_ids if _clean_text(item)
+        ]
         for name in ("qty", "inspected", "defects"):
             value = int(getattr(self, name) or 0)
             if value < 0:
@@ -88,7 +95,7 @@ class LotRecord:
         self.at = parse_iso(self.at or now_iso(), "at").isoformat(timespec="seconds")
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "schema_version": self.schema_version,
             "lot_id": self.lot_id,
             "supplier": self.supplier,
@@ -104,6 +111,11 @@ class LotRecord:
             "actor": self.actor,
             "raw_ref": self.raw_ref,
         }
+        if self.shift:
+            payload["shift"] = self.shift
+        if self.characteristic_ids:
+            payload["characteristic_ids"] = list(self.characteristic_ids)
+        return payload
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> LotRecord:
@@ -122,6 +134,9 @@ class SamplingDecision:
 
     decision_id: str = field(default_factory=new_decision_id)
     scope_key: str = ""              # 供应商·产品线（转移状态作用域）
+    lot_id: str = ""
+    shift: str = ""
+    characteristic_id: str = ""
     method: str = "random"
     seed: int | None = None
     n: int = 0
@@ -151,14 +166,15 @@ class SamplingDecision:
             raise ValueError(f"样本量必须 ≥ 1: {self.n}")
         if self.aql is not None:
             self.aql = float(self.aql)
-        for name in ("level", "plan_ref", "row_fingerprint", "actor",
+        for name in ("lot_id", "shift", "characteristic_id", "level",
+                     "plan_ref", "row_fingerprint", "actor",
                      "source_ref", "note"):
             setattr(self, name, _clean_text(getattr(self, name)))
         self.sampled_at = parse_iso(
             self.sampled_at or now_iso(), "sampled_at").isoformat(timespec="seconds")
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "schema_version": self.schema_version,
             "decision_id": self.decision_id,
             "scope_key": self.scope_key,
@@ -174,6 +190,13 @@ class SamplingDecision:
             "source_ref": self.source_ref,
             "note": self.note,
         }
+        if self.lot_id:
+            payload["lot_id"] = self.lot_id
+        if self.shift:
+            payload["shift"] = self.shift
+        if self.characteristic_id:
+            payload["characteristic_id"] = self.characteristic_id
+        return payload
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SamplingDecision:
