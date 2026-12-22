@@ -4,7 +4,21 @@
 
 有发布提交或版本标签、但没有 GitHub Release 的版本会标明。主线上的 v2.7.0、v2.8.0、v2.9.0、v3.1.0、v3.2.0 和 v4.4.1 没有独立的发布提交、版本标签或 GitHub Release，不单列。
 
-当前版本号见 `config/settings.py` 的 `APP_VERSION`（v4.8.0）。安装包以对应 GitHub Release 的附件为准。
+当前版本号见 `config/settings.py` 的 `APP_VERSION`（v4.9.0）。安装包以对应 GitHub Release 的附件为准。
+
+## v4.9.0 — 2026-12-22
+
+有版本提交，尚无版本标签，也没有 GitHub Release 或安装包附件。
+
+实时采集与嵌入式接口扩展（路线图已与视频时间研究对调顺序）。
+
+### 变更
+
+- 前置安全基线加固：实时看板增加 `Host` 白名单与严格 `(scheme, host, port)` 级 `Origin` 校验、非回环空令牌 fail-closed、反代 Cookie 防护、安全响应头、`POST /api/downtime` Pydantic 产线校验与有界 WebSocket 队列；`config/settings.py` 递归保护嵌套连接器凭据并禁止 URL 明文密码；`http_ingest` 与告警 Webhook 禁用 3xx 自动重定向；全采集链路补齐 `NaN`/`Inf` 护栏、缓冲上限与错误日志脱敏。
+- 冻结统一实时采集适配器契约（`connectors/contract.py`、`connectors/base.py`），扩展向后兼容 `Sample`（`unit`/`quality`/`seq`/`source_ts`），新增连接配置档案与安全凭据引用（`connectors/profiles.py`）以及通道到质量特性/批次/班次/单位的映射模板（`connectors/mapping.py`）。
+- 新增有界本地 SQLite 断网环形缓冲（`core/streaming/offline_buffer.py`）与带 LRU 上限的流质量护栏（`core/streaming/quality_guard.py`，覆盖重复、乱序与设备时钟偏差），接入 `IngestRunner` 与 `v4.8.0` 批次/班次视图，旧版 4 列时序库自动渐进兼容。
+- 新增两类工业与嵌入式采集接口：Modbus RTU（`connectors/plugins/modbus_rtu.py`，RS-485 串口与多数据类型解码）与 HTTP 轮询 / 安全本地 Webhook 推送（`connectors/plugins/http_ingest.py`，支持 Bearer 与 HMAC-SHA256 验签），配套离线模拟器（`connectors/simulators.py`）、一致性验收工具（`tools/check_adapter_conformance.py`）与第三方文档（`docs/acquisition-adapter.md`）。
+- 升级连接器健康对话框（`ui/dialogs/connector_health_dialog.py`），展示缓冲/丢弃、乱序/重复、时钟偏差、插件能力与安装指引，并新增连接档案校验、端点发现与脱敏模板导出。
 
 ## v4.8.0 — 2026-12-20
 

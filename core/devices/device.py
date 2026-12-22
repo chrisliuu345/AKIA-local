@@ -1,8 +1,12 @@
+import math
+import threading
 import time
 from collections import deque
 
 from core.devices.protocol import DeviceState
 from core.devices.transport import Transport
+
+_MAX_CHANNELS = 128
 
 
 class Device:
@@ -46,46 +50,74 @@ class Esp32InputDevice(Device):
     def __init__(self, device_id: str, port: str = "", baudrate: int = 115200,
                  fw_version: str = "", max_samples: int = 1000):
         super().__init__(device_id, "esp32_in", port, baudrate, fw_version)
+        self._lock = threading.Lock()
         self._samples: deque[list[float]] = deque(maxlen=max_samples)
         self._latest_values: list[float] = []
         self._channels: list[dict] = []
 
     def set_channels(self, channels: list[dict]) -> None:
-        self._channels = [dict(c) for c in channels]
+        if not isinstance(channels, list):
+            return
+        cleaned = [dict(c) for c in channels[:_MAX_CHANNELS] if isinstance(c, dict)]
+        with self._lock:
+            self._channels = cleaned
 
     @property
     def channels(self) -> list[dict]:
-        return list(self._channels)
+        with self._lock:
+            return list(self._channels)
 
     def channel_labels(self) -> list[str]:
-        n = max(len(self._latest_values), len(self._channels))
-        if self._channels:
+        with self._lock:
+            latest_len = len(self._latest_values)
+            channels = list(self._channels)
+        n = max(latest_len, len(channels))
+        if channels:
             labels = []
-            for i, c in enumerate(self._channels):
+            for i, c in enumerate(channels):
                 unit = c.get("unit", "")
                 label = c.get("name", f"CH{i}")
                 if unit:
                     label = f"{label} ({unit})"
                 labels.append(label)
-            for i in range(len(self._channels), n):
+            for i in range(len(channels), n):
                 labels.append(f"CH{i}")
             return labels
         return [f"CH{i}" for i in range(n)]
 
     def add_data(self, values: list[float]) -> None:
-        self._latest_values = list(values)
-        self._samples.append(list(values))
+        if not isinstance(values, (list, tuple)):
+            return
+        cleaned: list[float] = []
+        for raw in values[:_MAX_CHANNELS]:
+            try:
+                val = float(raw)
+            except (TypeError, ValueError):
+                return
+            if not math.isfinite(val):
+                return
+            cleaned.append(val)
+        if not cleaned:
+            return
+        with self._lock:
+            self._latest_values = cleaned
+            self._samples.append(cleaned)
 
     def get_recent_data(self, n: int = 50) -> list[list[float]]:
-        return [list(s) for s in list(self._samples)[-n:]]
+        if n <= 0:
+            return []
+        with self._lock:
+            return [list(s) for s in list(self._samples)[-n:]]
 
     @property
     def data_count(self) -> int:
-        return len(self._samples)
+        with self._lock:
+            return len(self._samples)
 
     @property
     def latest_values(self) -> list[float]:
-        return list(self._latest_values)
+        with self._lock:
+            return list(self._latest_values)
 
 
 class Esp32OutputDevice(Device):

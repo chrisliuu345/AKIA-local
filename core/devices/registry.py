@@ -11,7 +11,7 @@ from core.devices.protocol import DeviceState
 
 logger = logging.getLogger(__name__)
 
-_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "user_config.json")
+_CONFIG_PATH: str | None = None
 
 
 class DeviceRegistry:
@@ -63,10 +63,15 @@ class DeviceRegistry:
     def load_persistent(self) -> list[dict]:
         with self._lock:
             try:
-                if os.path.exists(_CONFIG_PATH):
-                    with open(_CONFIG_PATH, encoding="utf-8") as f:
-                        cfg = json.load(f)
-                    return cfg.get("devices", [])
+                if _CONFIG_PATH is not None:
+                    if os.path.exists(_CONFIG_PATH):
+                        with open(_CONFIG_PATH, encoding="utf-8") as f:
+                            cfg = json.load(f)
+                        return cfg.get("devices", []) if isinstance(cfg, dict) else []
+                    return []
+                from config.settings import get_setting
+                data = get_setting("devices", [])
+                return list(data) if isinstance(data, list) else []
             except Exception as e:  # 配置损坏时按"无设备"启动
                 logger.warning("设备配置读取失败，按空配置启动: %s", e)
             return []
@@ -83,6 +88,10 @@ class DeviceRegistry:
                     "baudrate": dev.baudrate,
                 })
             try:
+                if _CONFIG_PATH is None:
+                    from config.settings import save_config
+                    save_config({"devices": devices_data})
+                    return
                 cfg = {}
                 if os.path.exists(_CONFIG_PATH):
                     with open(_CONFIG_PATH, encoding="utf-8") as f:

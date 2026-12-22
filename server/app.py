@@ -11,10 +11,13 @@ import argparse
 import asyncio
 import json
 import logging
+import math
+import os
 import secrets
 import threading
 import time
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 from core.streaming.bus import StreamBus
@@ -25,6 +28,10 @@ DEFAULT_PORT = 8765
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 # SQLite 把 LIMIT 负数当成「不限制」。接口上再收一层，避免一次拉完整库。
 _HISTORY_LIMIT_MAX = 5000
+# WebSocket 背压与连接数上限（v4.9.0 Phase 0 安全加固）
+_WS_MAX_CLIENTS = 128
+_WS_QUEUE_MAXSIZE = 64
+_MAX_FIELD_LEN = 128
 
 _STATIC = Path(__file__).parent / "dashboard.html"
 
@@ -65,15 +72,112 @@ def dashboard_url(host: str, port: int, token: str | None = None) -> str:
     return f"http://{host}:{port}/"
 
 
-def _origin_allowed(origin: str) -> bool:
+def dashboard_security_config() -> dict:
+    """读取看板可选来源白名单（非回环部署时按需显式授权局域网 Host/Origin）。"""
+    from config.settings import get_setting
+
+    hosts = get_setting("dashboard_allowed_hosts", []) or []
+    origins = get_setting("dashboard_allowed_origins", []) or []
+    return {
+        "allowed_hosts": [str(h).strip() for h in hosts if str(h).strip()],
+        "allowed_origins": [str(o).strip() for o in origins if str(o).strip()],
+    }
+
+
+def _is_loopback_bind(host: str | None) -> bool:
+    norm = (host or "").strip().lower().strip("[]")
+    return norm in LOOPBACK_HOSTS
+
+
+def _normalize_host_port(host_header: str) -> tuple[str, int | None]:
+    raw = (host_header or "").strip()
+    if not raw or any(ch.isspace() or ch in "/\\@" for ch in raw):
+        return "", None
+    try:
+        parsed = urlparse(f"http://{raw}")
+    except ValueError:
+        return "", None
+    if parsed.path or parsed.query or parsed.fragment or parsed.username or parsed.password:
+        return "", None
+    hostname = (parsed.hostname or "").lower().strip("[]")
+    try:
+        port = parsed.port
+    except ValueError:
+        return "", None
+    return hostname, port
+
+
+def _effective_port(scheme: str, port: int | None) -> int | None:
+    if port is not None:
+        return port
+    if scheme == "https":
+        return 443
+    if scheme == "http":
+        return 80
+    return None
+
+
+def _host_allowed(host_header: str, *, expected_port: int | None = None,
+                  allowed_hosts: tuple[str, ...] = ()) -> bool:
+    """校验 HTTP/WS Host 头，防御 DNS Rebinding。"""
+    hostname, port = _normalize_host_port(host_header)
+    if not hostname:
+        return False
+    allowed_set = set(LOOPBACK_HOSTS)
+    for item in allowed_hosts:
+        ah, ap = _normalize_host_port(item)
+        if ah:
+            if ap is not None and port is not None and ah == hostname and ap == port:
+                return True
+            if ap is None:
+                allowed_set.add(ah)
+    if hostname not in allowed_set:
+        return False
+    if expected_port is not None and port is not None and port != expected_port:
+        return False
+    return True
+
+
+def _origin_allowed(origin: str, *, expected_port: int | None = None,
+                    allowed_origins: tuple[str, ...] = ()) -> bool:
+    """严格校验 Origin 的 (scheme, hostname, port)，防御跨站与同机跨端口 CSWSH。"""
     if not origin:
         return True
-    host = (urlparse(origin).hostname or "").lower().strip("[]")
-    return host in LOOPBACK_HOSTS
+    if origin.strip().lower() == "null":
+        return False
+    try:
+        parsed = urlparse(origin.strip())
+    except ValueError:
+        return False
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        return False
+    hostname = (parsed.hostname or "").lower().strip("[]")
+    try:
+        port = _effective_port(scheme, parsed.port)
+    except ValueError:
+        return False
+    if not hostname:
+        return False
+    for raw_allowed in allowed_origins:
+        try:
+            ap = urlparse(str(raw_allowed).strip())
+            a_scheme = (ap.scheme or "").lower()
+            a_host = (ap.hostname or "").lower().strip("[]")
+            a_port = _effective_port(a_scheme, ap.port)
+        except ValueError:
+            continue
+        if a_scheme == scheme and a_host == hostname and a_port == port:
+            return True
+    if hostname not in LOOPBACK_HOSTS:
+        return False
+    if expected_port is not None and port != expected_port:
+        return False
+    return True
 
 
 def _peer_loopback(host: str | None) -> bool:
-    peer = (host or "").lower().removeprefix("::ffff:")
+    peer = (host or "").lower().removeprefix("::ffff:").strip("[]")
     return peer in LOOPBACK_HOSTS
 
 
@@ -85,11 +189,45 @@ def _cookie_token(header: str) -> str:
     return ""
 
 
+def _apply_security_headers(response) -> None:
+    """为看板响应补齐最小安全头（兼容内联脚本/样式）。"""
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "connect-src 'self' ws: wss:; frame-ancestors 'none'",
+    )
+
+
 def create_app(bus: StreamBus, store: TimeseriesStore | None = None,
                plant=None, oee=None, auth_token: str | None = None,
-               downtime=None):
+               downtime=None, *, bind_host: str = DEFAULT_HOST,
+               bind_port: int | None = None,
+               allowed_hosts: list[str] | tuple[str, ...] = (),
+               allowed_origins: list[str] | tuple[str, ...] = (),
+               max_ws_clients: int = _WS_MAX_CLIENTS,
+               ws_queue_maxsize: int = _WS_QUEUE_MAXSIZE):
     from fastapi import FastAPI, WebSocket, WebSocketDisconnect
     from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+    from pydantic import BaseModel, Field, ValidationError
+
+    if not _is_loopback_bind(bind_host) and not (auth_token and auth_token.strip()):
+        raise ValueError("非回环监听地址必须配置 auth_token（拒绝匿名暴露实时看板）")
+
+    allowed_hosts_t = tuple(str(h).strip() for h in (allowed_hosts or ()) if str(h).strip())
+    allowed_origins_t = tuple(str(o).strip() for o in (allowed_origins or ()) if str(o).strip())
+    ws_limit = max(1, int(max_ws_clients))
+    ws_qmax = max(1, int(ws_queue_maxsize))
+    active_ws: set[WebSocket] = set()
+
+    class _DowntimePayload(BaseModel):
+        line: str = Field(..., min_length=1, max_length=_MAX_FIELD_LEN)
+        action: Literal["start", "end"] = "start"
+        reason: str = Field(default="其他", max_length=_MAX_FIELD_LEN)
+        device: str = Field(default="", max_length=_MAX_FIELD_LEN)
 
     app = FastAPI(title="AKIA 实时看板", docs_url=None, redoc_url=None)
 
@@ -100,26 +238,56 @@ def create_app(bus: StreamBus, store: TimeseriesStore | None = None,
         return _cookie_token(headers.get("cookie", ""))
 
     def _authorized(request) -> bool:
-        """Bearer 或 Cookie。查询串里的令牌一律忽略，未配置令牌时全放行。"""
+        """Bearer 或 Cookie。查询串里的令牌一律忽略，回环未配置令牌时放行。"""
         if not auth_token:
             return True
         supplied = _presented_token(request.headers)
         return bool(supplied) and secrets.compare_digest(supplied, auth_token)
 
+    def _is_https_request(request) -> bool:
+        scheme = (request.url.scheme or "").lower()
+        fwd = (request.headers.get("x-forwarded-proto", "") or "").split(",")[0].strip().lower()
+        return scheme == "https" or fwd == "https"
+
     @app.middleware("http")
     async def _auth_middleware(request, call_next):
-        if not _origin_allowed(request.headers.get("origin", "")):
-            return PlainTextResponse("403 拒绝非本机来源", status_code=403)
+        if not _host_allowed(
+            request.headers.get("host", ""),
+            expected_port=bind_port,
+            allowed_hosts=allowed_hosts_t,
+        ):
+            resp = PlainTextResponse("403 拒绝非允许的 Host 头", status_code=403)
+            _apply_security_headers(resp)
+            return resp
+        if not _origin_allowed(
+            request.headers.get("origin", ""),
+            expected_port=bind_port,
+            allowed_origins=allowed_origins_t,
+        ):
+            resp = PlainTextResponse("403 拒绝非允许来源", status_code=403)
+            _apply_security_headers(resp)
+            return resp
+        host_name, _ = _normalize_host_port(request.headers.get("host", ""))
+        has_proxy_hdr = bool(
+            request.headers.get("x-forwarded-for") or request.headers.get("forwarded")
+        )
         loopback_page = (
             request.method == "GET" and request.url.path == "/"
             and _peer_loopback(None if request.client is None else request.client.host)
+            and host_name in LOOPBACK_HOSTS
+            and not has_proxy_hdr
         )
         if not loopback_page and not _authorized(request):
-            return PlainTextResponse("401 未授权: 缺少或错误的看板访问令牌", status_code=401)
+            resp = PlainTextResponse("401 未授权: 缺少或错误的看板访问令牌", status_code=401)
+            _apply_security_headers(resp)
+            return resp
         response = await call_next(request)
+        _apply_security_headers(response)
         if loopback_page and auth_token:
             response.set_cookie(
-                "akia_dashboard", auth_token, httponly=True, samesite="strict")
+                "akia_dashboard", auth_token, httponly=True,
+                samesite="strict", secure=_is_https_request(request),
+            )
         return response
 
     @app.get("/")
@@ -217,23 +385,34 @@ def create_app(bus: StreamBus, store: TimeseriesStore | None = None,
 
     @app.post("/api/downtime")
     async def downtime_action(payload: dict):
-        """停机原因码记录（v3.8.0-⑤）: {"line":..,"action":"start|end","reason":..}"""
+        """停机原因码记录（v3.8.0-⑤；v4.9.0 增加结构与产线白名单校验）。"""
         tracker = downtime if downtime is not None else getattr(oee, "downtime", None)
         if tracker is None:
             return JSONResponse({"ok": False, "error": "未启用停机追踪"}, status_code=400)
-        line = str(payload.get("line") or "")
-        action = str(payload.get("action") or "start")
+        try:
+            body = _DowntimePayload.model_validate(payload)
+        except ValidationError as exc:
+            return JSONResponse(
+                {"ok": False, "error": f"非法停机请求: {exc.errors()[0].get('msg', 'invalid')}"},
+                status_code=400,
+            )
+        line = body.line.strip()
         if not line:
             return JSONResponse({"ok": False, "error": "缺少产线"}, status_code=400)
-        if action == "end":
+        if plant is not None:
+            known_lines = {ln.name for ln in getattr(plant, "lines", []) or ()}
+            if known_lines and line not in known_lines:
+                return JSONResponse(
+                    {"ok": False, "error": f"未知产线: {line}"}, status_code=400)
+        if body.action == "end":
             rec = tracker.end(line)
             if rec is None:
                 return JSONResponse({"ok": False, "error": "该产线未处于停机状态"},
                                     status_code=409)
             return JSONResponse({"ok": True, "ended": rec.reason,
                                  "seconds": round(rec.duration(), 2)})
-        rec = tracker.start(line, payload.get("reason") or "其他",
-                            device=payload.get("device") or "")
+        rec = tracker.start(line, body.reason.strip() or "其他",
+                            device=body.device.strip())
         return JSONResponse({"ok": True, "reason": rec.reason, "start_ts": rec.start_ts})
 
     @app.get("/api/cost")
@@ -250,7 +429,18 @@ def create_app(bus: StreamBus, store: TimeseriesStore | None = None,
 
     @app.websocket("/ws/stream")
     async def stream(ws: WebSocket):
-        if not _origin_allowed(ws.headers.get("origin", "")):
+        if not _host_allowed(
+            ws.headers.get("host", ""),
+            expected_port=bind_port,
+            allowed_hosts=allowed_hosts_t,
+        ):
+            await ws.close(code=1008)
+            return
+        if not _origin_allowed(
+            ws.headers.get("origin", ""),
+            expected_port=bind_port,
+            allowed_origins=allowed_origins_t,
+        ):
             await ws.close(code=1008)
             return
         if auth_token:
@@ -258,22 +448,40 @@ def create_app(bus: StreamBus, store: TimeseriesStore | None = None,
             if not (supplied and secrets.compare_digest(supplied, auth_token)):
                 await ws.close(code=1008)
                 return
+        if len(active_ws) >= ws_limit:
+            await ws.close(code=1013)
+            return
         await ws.accept()
+        active_ws.add(ws)
         loop = asyncio.get_running_loop()
-        queue: asyncio.Queue = asyncio.Queue()
+        queue: asyncio.Queue = asyncio.Queue(maxsize=ws_qmax)
         device = ws.query_params.get("device", "")
+
+        def _enqueue_drop_oldest(item: str) -> None:
+            if queue.full():
+                with contextlib.suppress(asyncio.QueueEmpty):
+                    queue.get_nowait()
+            with contextlib.suppress(asyncio.QueueFull):
+                queue.put_nowait(item)
 
         def on_batch(samples):
             if not samples:
                 return
             if device and samples[0].device != device:
                 return
-            payload = json.dumps({
-                "type": "batch",
-                "samples": [{"dev": s.device, "t": s.ts, "ch": s.channel, "v": s.value}
-                            for s in samples],
-            })
-            loop.call_soon_threadsafe(queue.put_nowait, payload)
+            finite_rows = [
+                {"dev": s.device, "t": s.ts, "ch": s.channel, "v": s.value}
+                for s in samples
+                if math.isfinite(s.value) and math.isfinite(s.ts)
+            ]
+            if not finite_rows:
+                return
+            payload = json.dumps(
+                {"type": "batch", "samples": finite_rows},
+                allow_nan=False,
+            )
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(_enqueue_drop_oldest, payload)
 
         if device:
             unsub = bus.subscribe(device, on_batch)
@@ -294,6 +502,7 @@ def create_app(bus: StreamBus, store: TimeseriesStore | None = None,
         except WebSocketDisconnect:
             pass  # 客户端主动断开属正常路径
         finally:
+            active_ws.discard(ws)
             task.cancel()
             unsub()
             with contextlib.suppress(Exception):
@@ -305,12 +514,14 @@ def create_app(bus: StreamBus, store: TimeseriesStore | None = None,
 def start_thread(bus: StreamBus, store: TimeseriesStore | None = None,
                  host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
                  plant=None, oee=None, auth_token: str | None = None,
-                 downtime=None):
+                 downtime=None, *, allowed_hosts: list[str] | tuple[str, ...] = (),
+                 allowed_origins: list[str] | tuple[str, ...] = ()):
     """在线程内启动 uvicorn — 桌面端菜单入口使用。"""
     import uvicorn
 
     app = create_app(bus, store, plant=plant, oee=oee, auth_token=auth_token,
-                     downtime=downtime)
+                     downtime=downtime, bind_host=host, bind_port=port,
+                     allowed_hosts=allowed_hosts, allowed_origins=allowed_origins)
     cfg = uvicorn.Config(app, host=host, port=port, log_level="warning")
     server = uvicorn.Server(cfg)
     thread = threading.Thread(target=server.run, daemon=True,
@@ -328,6 +539,20 @@ def stop_thread(thread, timeout: float = 5.0) -> None:
         thread.join(timeout=timeout)
 
 
+def _read_cli_token(token_arg: str, token_file: str) -> str:
+    """读取看板 CLI 令牌：优先 --token-file，其次环境变量，最后命令行参数或随机生成。"""
+    if token_file:
+        text = Path(token_file).read_text(encoding="utf-8").strip()
+        if text:
+            return text
+    env_tok = os.environ.get("AKIA_DASHBOARD_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    if token_arg.strip():
+        return token_arg.strip()
+    return secrets.token_urlsafe(24)
+
+
 if __name__ == "__main__":
     import uvicorn
 
@@ -335,12 +560,18 @@ if __name__ == "__main__":
     parser.add_argument("--host", default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--token", default="",
-                        help="访问令牌（留空 = 不鉴权；设置后 HTTP/WS 均需携带）")
+                        help="访问令牌（不推荐经命令行传入；优先使用 AKIA_DASHBOARD_TOKEN 或 --token-file；留空自动生成随机令牌）")
+    parser.add_argument("--token-file", default="",
+                        help="从文件读取访问令牌，避免暴露于进程参数")
+    parser.add_argument("--allowed-host", action="append", default=[],
+                        help="额外允许的 Host 头（非回环部署可重复指定）")
+    parser.add_argument("--allowed-origin", action="append", default=[],
+                        help="额外允许的 Origin 来源（如 http://192.168.1.10:8765）")
     args = parser.parse_args()
 
     store = TimeseriesStore(default_store_path())
     bus = StreamBus()
-    token = args.token.strip() or secrets.token_urlsafe(24)
+    token = _read_cli_token(args.token, args.token_file)
 
     def _demo_source():
         from core.devices.driver import MockDriver
@@ -352,5 +583,10 @@ if __name__ == "__main__":
     _demo_source()
     print(f"AKIA 实时看板: {dashboard_url(args.host, args.port)}")
     print("访问令牌不在地址中。本机打开页面会写入 Cookie；其他客户端使用 Authorization: Bearer。")
-    uvicorn.run(create_app(bus, store, auth_token=token), host=args.host,
-                port=args.port, log_level="warning")
+    uvicorn.run(
+        create_app(
+            bus, store, auth_token=token, bind_host=args.host, bind_port=args.port,
+            allowed_hosts=args.allowed_host, allowed_origins=args.allowed_origin,
+        ),
+        host=args.host, port=args.port, log_level="warning",
+    )

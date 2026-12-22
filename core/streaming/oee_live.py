@@ -8,11 +8,16 @@ v3.8.0-⑤ 「真人化」:
   quality:      1 − 超规格样本占比
   OEE = A × P × Q；窗口默认最近 10 分钟。
 """
+import math
+import threading
 import time
+from collections import deque
 from datetime import datetime, timedelta
 
 from core.plant import PlantConfig
 from core.streaming.bus import StreamBus
+
+_MAX_OEE_SAMPLES_PER_LINE = 50_000
 
 
 def parse_shift(shift: str) -> tuple[int, int] | None:
@@ -66,40 +71,55 @@ def shift_seconds_in_window(shift: str, start_ts: float, end_ts: float) -> float
 
 class LiveOEEComputer:
     def __init__(self, bus: StreamBus, plant: PlantConfig, window_s: float = 600.0,
-                 downtime=None, now_fn=None):
+                 downtime=None, now_fn=None,
+                 max_samples_per_line: int = _MAX_OEE_SAMPLES_PER_LINE):
         self.bus = bus
         self.plant = plant
         self.window_s = window_s
         self.downtime = downtime
         self._now = now_fn or time.time
+        self._max_per_line = max(100, int(max_samples_per_line))
+        self._lock = threading.Lock()
         # (ts, 在产标记, 超规格标记, 设备) — 在产标记恒真表示"有数据即在产"
-        self._buf: dict[str, list[tuple[float, bool, bool, str]]] = {}
+        self._buf: dict[str, deque[tuple[float, bool, bool, str]]] = {}
         self._unsub = bus.subscribe(None, self._on_samples)
 
     def _on_samples(self, samples: list) -> None:
         now = self._now()
-        for s in samples:
-            key = self._line_for_device(s.device)
-            if key is None:
-                continue
-            usl, lsl = self._spec_for(s.device, s.channel)
-            oos = (usl is not None and s.value > usl) or (lsl is not None and s.value < lsl)
-            self._buf.setdefault(key, []).append((s.ts, True, oos, s.device))
         cutoff = now - self.window_s
-        for key in list(self._buf):
-            self._buf[key] = [it for it in self._buf[key] if it[0] >= cutoff]
-            if not self._buf[key]:
-                del self._buf[key]
+        with self._lock:
+            for s in samples:
+                if not (math.isfinite(s.value) and math.isfinite(s.ts)):
+                    continue
+                key = self._line_for_device(s.device)
+                if key is None:
+                    continue
+                usl, lsl = self._spec_for(s.device, s.channel)
+                oos = (usl is not None and s.value > usl) or (lsl is not None and s.value < lsl)
+                dq = self._buf.get(key)
+                if dq is None:
+                    dq = deque(maxlen=self._max_per_line)
+                    self._buf[key] = dq
+                dq.append((s.ts, True, oos, s.device))
+            for key in list(self._buf):
+                dq = self._buf[key]
+                while dq and dq[0][0] < cutoff:
+                    dq.popleft()
+                if not dq:
+                    del self._buf[key]
 
     def stop(self):
         self._unsub()
 
     def snapshot(self) -> dict:
         now = self._now()
+        cutoff = now - self.window_s
+        with self._lock:
+            buf_copy = {k: list(v) for k, v in self._buf.items()}
         out = {}
         for line in self.plant.lines:
             key = line.name
-            data = [it for it in self._buf.get(key, []) if it[0] >= now - self.window_s]
+            data = [it for it in buf_copy.get(key, []) if it[0] >= cutoff]
             total = len(data)
             downtime_s = 0.0
             reason = ""

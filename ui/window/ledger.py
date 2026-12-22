@@ -162,7 +162,14 @@ class LedgerMixin:
         self.measurement_store = store
 
     def _on_stream_measurements(self, events):
-        """连接器采集旁路：仅在测量采集开启时写入项目事件集合。"""
+        """连接器采集旁路：仅在测量采集开启时写入项目事件集合并关联特性。"""
         if not getattr(self, "measurement_capture", False):
             return
+        ctx = getattr(self, "project_context", None)
+        if ctx is not None and callable(getattr(ctx, "find_characteristic_by_column", None)):
+            for ev in events or ():
+                if not getattr(ev, "characteristic_id", "") and getattr(ev, "channel", ""):
+                    matched = ctx.find_characteristic_by_column(ev.channel)
+                    if matched is not None:
+                        ev.characteristic_id = matched.id
         self.measurement_store.extend(events)

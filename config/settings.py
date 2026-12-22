@@ -11,7 +11,7 @@ from core.fonts import get_ui_font
 APP_NAME = "AKIA"
 APP_FULL_NAME = "Open-source Personal IE & Quality Analysis"
 APP_SLUG = "akia"
-APP_VERSION = "4.8.0"
+APP_VERSION = "4.9.0"
 ORGANIZATION = "AKIA"
 
 # 旧版数据标识（仅用于一次性数据迁移，勿在新代码中引用）
@@ -334,19 +334,50 @@ def save_config(values: dict) -> None:
         GAUGE_GATE_BLOCK_ONLINE_DRIFT = bool(values["gauge_gate_block_online_drift"])
 
 
+def _encrypt_secret_value(key: str, value: str) -> str:
+    from core.secret_store import encrypt_secret
+    try:
+        encrypted = encrypt_secret(value)
+    except Exception as exc:
+        raise RuntimeError(f"敏感配置 {key} 加密失败，已拒绝写入") from exc
+    if not encrypted:
+        raise RuntimeError(f"敏感配置 {key} 加密失败，已拒绝写入")
+    return encrypted
+
+
+def _protect_nested_secrets(obj, path: str = ""):
+    """递归保护 connectors 等嵌套结构中的敏感凭据，禁止明文落盘或 URL 携带密码。"""
+    from connectors.sanitize import is_nested_secret_key, url_has_embedded_credentials
+
+    if isinstance(obj, list):
+        return [_protect_nested_secrets(item, f"{path}[{i}]") for i, item in enumerate(obj)]
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            full_key = f"{path}.{k}" if path else str(k)
+            if k == "secret_refs" and isinstance(v, dict):
+                out[k] = dict(v)
+                continue
+            if isinstance(v, str) and v and is_nested_secret_key(k):
+                out[f"{k}_enc"] = _encrypt_secret_value(full_key, v)
+                continue
+            if isinstance(v, str) and url_has_embedded_credentials(v):
+                raise RuntimeError(
+                    f"配置 {full_key} 禁止在 URL 中嵌入明文凭据，请使用 secret_ref 或独立密码字段")
+            out[k] = _protect_nested_secrets(v, full_key)
+        return out
+    return obj
+
+
 def _protect_secrets(values: dict) -> dict:
     """敏感明文 → 加密存储（<key>_enc）。加密失败时拒绝写入，不回退明文。"""
     out = {}
     for key, value in values.items():
         if is_secret_key(key) and isinstance(value, str) and value:
-            from core.secret_store import encrypt_secret
-            try:
-                encrypted = encrypt_secret(value)
-            except Exception as exc:
-                raise RuntimeError(f"敏感配置 {key} 加密失败，已拒绝写入") from exc
-            if not encrypted:
-                raise RuntimeError(f"敏感配置 {key} 加密失败，已拒绝写入")
-            out[f"{key}_enc"] = encrypted
+            out[f"{key}_enc"] = _encrypt_secret_value(key, value)
+            continue
+        if key in ("connectors", "connector_profiles") and isinstance(value, (list, dict)):
+            out[key] = _protect_nested_secrets(value, key)
             continue
         out[key] = value
     return out

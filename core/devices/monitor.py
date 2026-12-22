@@ -106,10 +106,14 @@ class DeviceMonitor:
                 hb.mark_received()
             if mt == MessageType.DATA:
                 if isinstance(device, Esp32InputDevice):
-                    device.add_data(msg.get("values", []))
+                    raw_values = msg.get("values")
+                    if isinstance(raw_values, list):
+                        device.add_data(raw_values)
             elif mt == MessageType.META:
                 if isinstance(device, Esp32InputDevice):
-                    device.set_channels(msg.get("channels", []))
+                    raw_channels = msg.get("channels")
+                    if isinstance(raw_channels, list):
+                        device.set_channels(raw_channels)
             elif mt == MessageType.PING:
                 if device.transport and device.transport.is_open():
                     with contextlib.suppress(TransportError):

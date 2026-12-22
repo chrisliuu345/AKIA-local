@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 
 from connectors.base import PluginInfo
+from connectors.contract import AdapterCapabilities
 from connectors.plugins import PLUGIN_MODULES
 
 logger = logging.getLogger(__name__)
@@ -58,23 +59,41 @@ def _load_meta(mod_name: str) -> PluginInfo | None:
     connector_cls = getattr(mod, "Connector", None)
     if not doc or connector_cls is None:
         return None
+    caps = getattr(connector_cls, "CAPABILITIES", None)
+    if not isinstance(caps, AdapterCapabilities):
+        caps = AdapterCapabilities()
+    install_hint = str(doc.get("install_hint") or caps.install_hint or "").strip()
     return PluginInfo(
         name=doc.get("name", mod_name.rsplit(".", 1)[-1]),
         category=doc.get("category", "other"),
         description=doc.get("description", ""),
         available=bool(getattr(connector_cls, "AVAILABLE", True)),
         create=connector_cls,
+        capabilities=caps,
+        install_hint=install_hint,
     )
 
 
 def create_connector(plugin_name: str, config: dict | None = None):
-    """按插件名实例化; 库缺失则抛 ConnectorError。"""
+    """按插件名实例化; 库缺失则抛带安装提示的 ImportError。"""
     info = discover().get(plugin_name)
     if info is None:
         raise ValueError(f"未知连接器插件: {plugin_name}")
     if not info.available:
-        raise ImportError(f"连接器插件 '{plugin_name}' 依赖库未安装，请按需安装")
+        hint = f"（安装方式: {info.install_hint}）" if info.install_hint else ""
+        raise ImportError(f"连接器插件 '{plugin_name}' 依赖库未安装{hint}")
     return info.create(config or {})
+
+
+def validate_connector_config(plugin_name: str, config: dict | None = None) -> list[str]:
+    """静态校验指定连接器插件的配置字典（不建立网络连接）。"""
+    info = discover().get(plugin_name)
+    if info is None:
+        return [f"未知连接器插件: {plugin_name}"]
+    validator = getattr(info.create, "validate_config", None)
+    if callable(validator):
+        return list(validator(config or {}))
+    return []
 
 
 def specs_from_settings(settings) -> list[dict]:
@@ -101,9 +120,19 @@ def specs_from_settings(settings) -> list[dict]:
             continue
         config = item.get("config")
         config = dict(config) if isinstance(config, dict) else {}
+        if isinstance(item.get("secret_refs"), dict) and item["secret_refs"]:
+            config["secret_refs"] = dict(item["secret_refs"])
         name = str(item.get("name") or config.get("name") or plugin)
-        specs.append({"plugin": plugin, "name": name, "config": config,
-                      "enabled": bool(item.get("enabled", True))})
+        spec = {
+            "plugin": plugin,
+            "name": name,
+            "config": config,
+            "enabled": bool(item.get("enabled", True)),
+        }
+        for extra_key in ("profile_id", "mapping_id", "resource_limits"):
+            if extra_key in item and item[extra_key]:
+                spec[extra_key] = item[extra_key]
+        specs.append(spec)
     return [s for s in specs if s.get("enabled", True)]
 
 
@@ -118,6 +147,8 @@ def create_drivers(specs: list[dict]) -> tuple[list, list[tuple[str, str]]]:
             config.setdefault("name", name)
             drivers.append(create_connector(str(spec.get("plugin")), config))
         except Exception as e:
-            logger.warning("connector %s 初始化失败: %s", name, e)
-            errors.append((name, str(e)))
+            from connectors.sanitize import sanitize_error_text
+            msg = sanitize_error_text(e)
+            logger.warning("connector %s 初始化失败: %s", name, msg)
+            errors.append((name, msg))
     return drivers, errors

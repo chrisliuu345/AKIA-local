@@ -61,6 +61,14 @@ class RuntimeMixin:
                 log.exception("关闭时序库失败")
             self._ts_store = None
 
+        obuf = getattr(self, "_offline_buffer", None)
+        if obuf is not None:
+            try:
+                obuf.close()
+            except Exception:
+                log.exception("关闭断网缓冲库失败")
+            self._offline_buffer = None
+
         for tab in list(getattr(self, "_tab_cache", {}).values()):
             shutdown = getattr(tab, "shutdown_stream", None)
             if callable(shutdown):
@@ -118,9 +126,13 @@ class RuntimeMixin:
             try:
                 from core.plant import PlantConfig
                 from core.streaming.oee_live import LiveOEEComputer
-                from server.app import dashboard_config, dashboard_url, start_thread
+                from server.app import (
+                    dashboard_config, dashboard_security_config,
+                    dashboard_url, start_thread,
+                )
 
                 cfg = dashboard_config()
+                sec = dashboard_security_config()
                 plant = PlantConfig.load()
                 self._downtime = self._get_downtime_tracker()
                 self._oee_computer = LiveOEEComputer(self.stream_bus, plant,
@@ -128,7 +140,9 @@ class RuntimeMixin:
                 self._dash_thread = start_thread(
                     self.stream_bus, None, host=cfg["host"], port=cfg["port"],
                     plant=plant, oee=self._oee_computer,
-                    downtime=self._downtime, auth_token=cfg["token"])
+                    downtime=self._downtime, auth_token=cfg["token"],
+                    allowed_hosts=sec["allowed_hosts"],
+                    allowed_origins=sec["allowed_origins"])
                 self._dash_url = dashboard_url("127.0.0.1", cfg["port"])
             except Exception as e:
                 QMessageBox.warning(
@@ -210,20 +224,31 @@ class RuntimeMixin:
         return tracker
 
     def _start_streaming_runtime(self):
-        """按 user_config.connectors 启动采集运行时（v3.8.0-⑦）。
+        """按连接配置档案（向后兼容旧 user_config.connectors）启动采集运行时。
 
-        未配置 connectors 时不启动（默认零开销）；启动后设备/连接器数据进入
-        StreamBus → 实时 SPC / OEE / 看板 / 告警全链路。单项连接器初始化
-        失败只记录健康状态，不影响其他数据源。
+        未配置连接器时不启动（默认零开销）；启动后设备/连接器数据经
+        StreamQualityGuard、OfflineBuffer 与 ChannelMappingTemplate 进入
+        StreamBus → 实时 SPC / OEE / 看板 / 告警 / v4.8.0 批次视图全链路。
         """
         try:
+            from pathlib import Path
+
             from config.settings import get_setting
+            from connectors.contract import ResourceLimits
             from connectors.health import HealthRegistry
+            from connectors.mapping import load_mapping_templates
+            from connectors.profiles import load_profiles
             from connectors.registry import create_drivers, specs_from_settings
             from core.storage.timeseries import TimeseriesStore, default_store_path
             from core.streaming.collector import IngestRunner
+            from core.streaming.offline_buffer import OfflineBuffer
+            from core.streaming.quality_guard import StreamQualityGuard
 
-            specs = specs_from_settings(get_setting("connectors", []))
+            profiles = [p for p in load_profiles() if p.enabled]
+            if profiles:
+                specs = specs_from_settings([p.to_runtime_spec() for p in profiles])
+            else:
+                specs = specs_from_settings(get_setting("connectors", []))
             if not specs:
                 return
             drivers, errors = create_drivers(specs)
@@ -231,29 +256,61 @@ class RuntimeMixin:
                 base_backoff_s=float(get_setting("connector_backoff_base_s", 1.0)),
                 max_backoff_s=float(get_setting("connector_backoff_max_s", 60.0)),
             )
+            driver_mappings: dict[str, str] = {}
             for spec in specs:
-                health.register(str(spec.get("name")), kind="connector")
+                sname = str(spec.get("name"))
+                health.register(sname, kind="connector")
+                if spec.get("mapping_id"):
+                    driver_mappings[sname] = str(spec["mapping_id"])
             for name, message in errors:
                 health.mark_error(name, f"初始化失败: {message}")
             if not drivers:
                 self._connector_health = health
                 return
 
-            db_path = get_setting("ts_db_path", "") or default_store_path()
+            db_path = Path(get_setting("ts_db_path", "") or default_store_path())
             store = TimeseriesStore(db_path)
             raw_days = float(get_setting("ts_raw_retention_days", 0) or 0)
             rollup_days = float(get_setting("ts_rollup_retention_days", 0) or 0)
+            limits = ResourceLimits(
+                offline_buffer_max_records=int(
+                    get_setting("connector_buffer_max_records", 50_000) or 50_000
+                ),
+                offline_buffer_max_bytes=int(
+                    get_setting("connector_buffer_max_bytes", 32 * 1024 * 1024)
+                    or 32 * 1024 * 1024
+                ),
+            )
+            obuf = OfflineBuffer(
+                db_path.parent / "offline_buffer.db",
+                max_records=limits.offline_buffer_max_records,
+                max_bytes=limits.offline_buffer_max_bytes,
+            )
+            guard = StreamQualityGuard(
+                out_of_order_window_s=float(
+                    get_setting("connector_ooo_window_s", 60.0) or 60.0
+                ),
+                clock_skew_warn_s=float(
+                    get_setting("connector_clock_skew_warn_s", 5.0) or 5.0
+                ),
+            )
             runner = IngestRunner(
                 self.stream_bus, store, drivers,
                 raw_retention_s=raw_days * 86400 or None,
                 rollup_retention_s=rollup_days * 86400 or None,
                 health=health,
                 event_sink=self._on_stream_measurements,
+                offline_buffer=obuf,
+                quality_guard=guard,
+                mapping_templates=load_mapping_templates(),
+                driver_mappings=driver_mappings,
+                resource_limits=limits,
             )
             runner.start()
             self._connector_health = health
             self._ingest_runner = runner
             self._ts_store = store
+            self._offline_buffer = obuf
         except Exception:
             import logging
             logging.getLogger(__name__).exception("streaming runtime init failed")

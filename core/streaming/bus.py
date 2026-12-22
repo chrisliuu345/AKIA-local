@@ -52,6 +52,8 @@ class StreamBus:
         return unsubscribe
 
     def recent(self, topic: str, n: int = 100) -> list[Sample]:
+        if n <= 0:
+            return []
         with self._lock:
             buf = self._buf.get(topic)
             if not buf:

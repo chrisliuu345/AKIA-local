@@ -5,6 +5,8 @@
 #: 以本清单为静态回退。**新增插件文件后必须同步登记此清单**。
 PLUGIN_MODULES = (
     "cmm_dmis",
+    "http_ingest",
+    "modbus_rtu",
     "modbus_tcp",
     "mqtt_sub",
     "opcua",

@@ -6,13 +6,14 @@ v3.8.0-⑥ 新增保留策略: 原始点按分钟降采样到 measurements_1m（
 count，幂等重算），再按保留期清理原始点与聚合点，长期趋势仍可查询。
 """
 import contextlib
+import math
 import sqlite3
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from core.devices.driver import Sample
+from core.devices.driver import SAMPLE_QUALITIES, Sample
 
 # SQLite 的 LIMIT 为负数时表示不限制行数。
 _QUERY_LIMIT_MAX = 100_000
@@ -43,10 +44,13 @@ class TimeseriesStore:
                 device  TEXT NOT NULL,
                 channel TEXT NOT NULL,
                 ts      REAL NOT NULL,
-                value   REAL NOT NULL
+                value   REAL NOT NULL,
+                unit    TEXT NOT NULL DEFAULT '',
+                quality TEXT NOT NULL DEFAULT 'good'
             )
             """
         )
+        self._ensure_optional_columns()
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_meas_dev_chan_ts "
             "ON measurements (device, channel, ts DESC)"
@@ -67,16 +71,46 @@ class TimeseriesStore:
         )
         self._conn.commit()
 
+    def _ensure_optional_columns(self) -> None:
+        """向后兼容旧版 4 列 measurements 表：渐进补充 unit 与 quality 列。"""
+        cols = {
+            row[1]
+            for row in self._conn.execute("PRAGMA table_info(measurements)").fetchall()
+        }
+        if "unit" not in cols:
+            self._conn.execute(
+                "ALTER TABLE measurements ADD COLUMN unit TEXT NOT NULL DEFAULT ''"
+            )
+        if "quality" not in cols:
+            self._conn.execute(
+                "ALTER TABLE measurements ADD COLUMN quality TEXT NOT NULL DEFAULT 'good'"
+            )
+
     def insert_samples(self, samples: list[Sample]) -> int:
         if not samples:
             return 0
+        rows = [
+            (
+                s.device,
+                s.channel,
+                float(s.ts),
+                float(s.value),
+                str(s.unit or ""),
+                s.quality if s.quality in SAMPLE_QUALITIES else "good",
+            )
+            for s in samples
+            if math.isfinite(s.value) and math.isfinite(s.ts)
+        ]
+        if not rows:
+            return 0
         with self._lock:
             self._conn.executemany(
-                "INSERT INTO measurements (device, channel, ts, value) VALUES (?, ?, ?, ?)",
-                [(s.device, s.channel, s.ts, s.value) for s in samples],
+                "INSERT INTO measurements (device, channel, ts, value, unit, quality) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                rows,
             )
             self._conn.commit()
-            return len(samples)
+            return len(rows)
 
     def query(self, device: str, channel: str | None = None,
               since_ts: float | None = None, limit: int = 1000) -> list[Sample]:
@@ -89,17 +123,24 @@ class TimeseriesStore:
         if since_ts:
             where += " AND ts >= ?"
             args.append(since_ts)
-            sql = ("SELECT device, channel, ts, value FROM measurements "
+            sql = ("SELECT device, channel, ts, value, unit, quality FROM measurements "
                    f"{where} ORDER BY ts ASC LIMIT ?")
         else:
             # 未指定起点时返回最新的 limit 行，再按时间正序交给图表。
-            sql = ("SELECT device, channel, ts, value FROM ("
-                   "SELECT device, channel, ts, value FROM measurements "
+            sql = ("SELECT device, channel, ts, value, unit, quality FROM ("
+                   "SELECT device, channel, ts, value, unit, quality FROM measurements "
                    f"{where} ORDER BY ts DESC LIMIT ?) ORDER BY ts ASC")
         args.append(limit)
         with self._lock:
             rows = self._conn.execute(sql, args).fetchall()
-        return [Sample(r[0], r[1], r[3], r[2]) for r in rows]
+        return [
+            Sample(
+                r[0], r[1], r[3], r[2],
+                unit=str(r[4] or ""),
+                quality=r[5] if r[5] in SAMPLE_QUALITIES else "good",
+            )
+            for r in rows
+        ]
 
     def query_ref(self, raw_ref: str, limit: int = 100000) -> list[Sample]:
         """按 MeasurementEvent 的 ``timeseries://`` raw_ref 回读样本。"""

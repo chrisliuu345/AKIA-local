@@ -219,17 +219,36 @@ def make_email_handler(host: str, port: int, user: str, password: str,
     return notify
 
 
-def make_webhook_handler(url: str, timeout: float = 5.0):
+def _validate_webhook_url(url: str) -> str:
+    from urllib.parse import urlparse
+
+    text = str(url or "").strip()
+    parsed = urlparse(text)
+    if (parsed.scheme or "").lower() not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"Webhook URL 仅允许 http/https 协议且须包含主机名: {text!r}")
+    return text
+
+
+def make_webhook_handler(url: str, timeout: float = 5.0, max_response_bytes: int = 8192):
+    safe_url = _validate_webhook_url(url)
+
     def notify(e: AlertEvent):
+        from connectors.sanitize import urlopen_no_redirect
+
         payload = json.dumps({
             "event": "akia-alert", "device": e.device, "channel": e.channel,
             "kind": e.kind, "desc": e.desc, "value": e.value, "ts": e.ts,
             "severity": e.severity, "id": e.id,
         }, ensure_ascii=False).encode("utf-8")
-        req = urllib.request.Request(url, data=payload,
+        req = urllib.request.Request(safe_url, data=payload,
                                      headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            resp.read()
+        with urlopen_no_redirect(req, timeout=timeout) as resp:
+            final_url = resp.geturl() if hasattr(resp, "geturl") else safe_url
+            _validate_webhook_url(final_url)
+            try:
+                resp.read(max_response_bytes)
+            except TypeError:
+                resp.read()
     return notify
 
 

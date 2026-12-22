@@ -9,18 +9,50 @@ import contextlib
 import re
 
 from connectors.base import ConnectorBase
+from connectors.contract import AdapterCapabilities
+
+_MAX_BUF_CHARS = 65_536
 
 PLUGIN = {"name": "serial_gage", "category": "gage",
-          "description": "RS232/USB 量具采集（逐行数值传输设备）"}
+          "description": "RS232/USB 量具采集（逐行数值传输设备）",
+          "install_hint": "内置 pyserial 支持"}
 
 _NUM = re.compile(r"[-+]?\d+(?:\.\d+)?")
 
 
 class Connector(ConnectorBase):
+    CAPABILITIES = AdapterCapabilities(
+        supports_discovery=True,
+        supports_quality=True,
+        required_packages=("pyserial",),
+    )
+
     def __init__(self, config: dict):
         super().__init__(config.get("name", "gage-01"), config)
         self._serial = None
         self._buf = ""
+
+    @classmethod
+    def validate_config(cls, config: dict) -> list[str]:
+        errors = super().validate_config(config)
+        if errors:
+            return errors
+        if not str(config.get("tty") or "").strip():
+            errors.append("串口量具缺少 tty 串口号")
+        return errors
+
+    @classmethod
+    def discover_endpoints(cls, timeout_s: float = 2.0) -> list[dict]:
+        _ = timeout_s
+        try:
+            import serial.tools.list_ports
+            return [{"tty": p.device, "description": p.description or ""}
+                    for p in serial.tools.list_ports.comports()]
+        except Exception:
+            return []
+
+    def is_connected(self) -> bool:
+        return bool(self._serial and self._serial.is_open)
 
     def open(self) -> None:
         import serial
@@ -38,14 +70,20 @@ class Connector(ConnectorBase):
         if not raw:
             return []
         self._buf += raw.decode("utf-8", errors="replace")
+        if len(self._buf) > _MAX_BUF_CHARS and "\n" not in self._buf:
+            self._buf = ""
+            return []
         samples = []
         lines = self._buf.split("\n")
-        self._buf = lines[-1]
+        self._buf = lines[-1][- _MAX_BUF_CHARS:]
         channel = self.config.get("channel", "value")
         for line in lines[:-1]:
+            if len(line) > _MAX_BUF_CHARS:
+                continue
             m = _NUM.search(line)
             if m:
-                samples.append(self._sample(channel, float(m.group())))
+                with contextlib.suppress(ValueError):
+                    samples.append(self._sample(channel, float(m.group())))
         return samples
 
     def close(self) -> None:

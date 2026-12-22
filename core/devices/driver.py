@@ -11,12 +11,25 @@ from dataclasses import dataclass
 from collections.abc import Callable
 
 
+SAMPLE_QUALITIES = ("good", "uncertain", "bad", "stale")
+
+
 @dataclass(frozen=True)
 class Sample:
     device: str
     channel: str
     value: float
     ts: float
+    unit: str = ""
+    quality: str = "good"
+    seq: int | None = None
+    source_ts: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.quality not in SAMPLE_QUALITIES:
+            raise ValueError(
+                f"非法样本质量标记: {self.quality!r}（可选 {list(SAMPLE_QUALITIES)}）"
+            )
 
 
 class DeviceDriver(abc.ABC):

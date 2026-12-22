@@ -824,9 +824,9 @@ function renderOee(lines, downtime) {
     const grade = outOfShift ? "非计划时间"
       : (m.oee >= OEE_WORLD_CLASS ? "世界级" : (m.oee >= OEE_GOOD ? "达标" : "待改善"));
     const foot = [
-      "样本 " + (m.samples || 0),
-      "不良 " + (m.defects || 0),
-      m.ideal_cycle_time_s ? "节拍 " + m.ideal_cycle_time_s + "s" : "未配置节拍",
+      "样本 " + (Number(m.samples) || 0),
+      "不良 " + (Number(m.defects) || 0),
+      m.ideal_cycle_time_s ? "节拍 " + esc(Number(m.ideal_cycle_time_s)) + "s" : "未配置节拍",
       down.downtime_s ? "停机 " + fmt(down.downtime_s / 60, 1) + " min" : "",
       down.down ? "<span class='fault'>停机中（" + esc(down.reason) + "）</span>" : "",
       m.shift_configured ? (m.in_shift ? "班次内" : "<span class='fault'>班次外</span>")
@@ -866,7 +866,7 @@ function renderCost(lines) {
       "<div class='cost-value " + (hasLoss ? "bad" : "good") + " num'>" +
       fmt(c.total_loss || 0, 2) + "</div>" +
       "<div class='metric-foot'>" +
-      "超规格 " + (c.defects || 0) + " 件（" + pct(c.defect_rate || 0) + "） · " +
+      "超规格 " + (Number(c.defects) || 0) + " 件（" + pct(c.defect_rate || 0) + "） · " +
       "废品损失 " + fmt(c.scrap_loss || 0, 2) + " · " +
       "停机 " + fmt(c.downtime_min || 0, 1) + " min / " + fmt(c.downtime_loss || 0, 2) +
       "</div>";

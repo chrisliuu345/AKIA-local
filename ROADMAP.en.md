@@ -2,8 +2,8 @@
 
 [中文](ROADMAP.md) | [English](ROADMAP.en.md) | [Project Home](README.en.md) | [Releases](https://github.com/chrisliuu345/AKIA-local/releases)
 
-**Status**: Current version is v4.8.0, characteristic and lot judgement loop. The v4.6.x security and correctness maintenance and v4.7.0 credible industrial-engineering methods are done.
-**Last updated**: 2026-12-20
+**Status**: Current version is v4.9.0, real-time acquisition and embedded interface expansion. The v4.6.x security and correctness maintenance, v4.7.0 credible industrial-engineering methods, and v4.8.0 characteristic and lot judgement loop are done.
+**Last updated**: 2026-12-22
 
 ## Direction
 
@@ -31,7 +31,7 @@ AKIA is an open-source desktop application for personal industrial engineering a
 
 ## Release Sequence
 
-The following releases are ordered by dependency. Each minor release focuses on one primary theme and must meet its completion criteria before the next phase begins. v4.6.4 closes the v4.6.0 bar for human confirmation, path boundaries, and model HMAC, together with the connector and dashboard fixes in that maintenance release. v4.7.0 delivers the four IE known-value suites, the standard-time to line-balance evidence chain, the main-window split, and background worker execution. The current version is v4.8.0. Unreleased themes still follow the dependency of shop-floor judgement: make existing IE methods and quality characteristics reviewable first, then bring video cycles and live measurements into that same evidence chain, and finish full localisation last so the interface is not translated twice while it is still moving. From v4.7.0, new and touched interface strings go through `i18n.tr`, and the main window is split, so v4.11.0 does not rewrite the v4.7.0–v4.10.0 text. Releases after v4.11.0 follow the same dependency order: method depth and current standards first, then the data table and interaction, then more IE methods, and finally reproducible validation and release services. Interface strings added in these releases ship with Chinese and English resources from the start.
+The following releases are ordered by dependency. Each minor release focuses on one primary theme and must meet its completion criteria before the next phase begins. v4.6.4 closes the v4.6.0 bar for human confirmation, path boundaries, and model HMAC, together with the connector and dashboard fixes in that maintenance release. v4.7.0 delivers the four IE known-value suites, the standard-time to line-balance evidence chain, the main-window split, and background worker execution. v4.8.0 delivers characteristic binding, configurable gauge gating, and the consolidated lot/shift view. The current version is v4.9.0. Unreleased themes still follow the dependency of shop-floor judgement: make existing IE methods, quality characteristics, and the real-time acquisition foundation reviewable first, then bring video cycles into that same evidence chain, and finish full localisation last so the interface is not translated twice while it is still moving. From v4.7.0, new and touched interface strings go through `i18n.tr`, and the main window is split, so v4.11.0 does not rewrite the v4.7.0–v4.10.0 text. Releases after v4.11.0 follow the same dependency order: method depth and current standards first, then the data table and interaction, then more IE methods, and finally reproducible validation and release services. Interface strings added in these releases ship with Chinese and English resources from the start.
 
 | Version | Theme | Primary goals |
 |---------|-------|---------------|
@@ -40,8 +40,8 @@ The following releases are ordered by dependency. Each minor release focuses on 
 | v4.6.x | Maintenance patch (not a new theme) | Confirmation, path boundaries, and model-file HMAC for assistance; a real OPC UA connection; dashboard origin, token, and escaping; secrets and atomic writes; MQTT, history order, and live-SPC resubscribe that the lot view depends on |
 | v4.7.0 | Credible industrial-engineering methods | Known values for time study, line balance, OEE, and work sampling; an evidence chain from standard time through line balance to improvement cases; UI-thread work, read performance, the main-window split, and `i18n.tr` groundwork |
 | v4.8.0 | Characteristic and lot judgement loop | Bind specifications, control limits, and GR&R to a characteristic; gauge gating; a lot or shift view; a full sampling-standard review |
-| v4.9.0 | Video time-study research and deepening | Industry capability research, a visual-cycle event contract, review, and traceable time-study workflows |
-| v4.10.0 | Real-time acquisition and embedded interfaces | A unified acquisition-adapter contract, more industrial/embedded protocols, health diagnostics, and conformance tests; an origin, authentication, and injection review before more protocols |
+| v4.9.0 | Real-time acquisition and embedded interfaces | A unified acquisition-adapter contract, more industrial/embedded protocols, health diagnostics, and conformance tests; an origin, authentication, and injection review before more protocols |
+| v4.10.0 | Video time-study research and deepening | Industry capability research, a visual-cycle event contract, review, and traceable time-study workflows |
 | v4.11.0 | Bilingual interface and report localisation | Runtime language switching, complete Chinese/English resources, and localised reports and charts |
 | v4.12.0 | Statistical method depth | Regression family and diagnostics, post-hoc comparisons, general linear models, multivariate analysis, DOE response optimisation, short-run and attribute capability |
 | v4.13.0 | Current manufacturing standards and measurement-data exchange | AIAG-VDA action priority, VDA 5 / ISO 22514-7, AQDEF exchange, variables sampling |
@@ -78,7 +78,7 @@ The requirement that intelligent assistance cannot bypass statistical decisions 
 
 ### v4.6.x — Security and Correctness Maintenance
 
-This is not a new minor theme. The in-app assistant runs tool calls with no confirmation and can reach pickle through `joblib.load`, so the v4.6.0 completion bar is still open. This patch only covers security and correctness, and it includes the connector defects the v4.8.0 lot view depends on, rather than leaving them until v4.10.0.
+This is not a new minor theme. The in-app assistant runs tool calls with no confirmation and can reach pickle through `joblib.load`, so the v4.6.0 completion bar is still open. This patch only covers security and correctness, and it includes the connector defects the v4.8.0 lot view depends on, rather than leaving them until v4.9.0.
 
 - Reject path parameters supplied by the model, and verify a model file's HMAC before `joblib.load`. The model cannot choose a path; a person selects the file in the interface.
 - Do not run a model-initiated tool call until a person confirms it.
@@ -115,17 +115,7 @@ Completion criteria: a characteristic shows its specification, control limits, a
 
 Current delivery status: characteristic binding, configurable gauge gating, the consolidated lot/shift view, and the `config/standards/aql_review_manifest.json` review contract and automated gate are in place; plans not yet verified cell by cell against a licensed copy of ISO 2859-1 / GB/T 2828.1 are explicitly labelled in the interface and evidence ledger until backfilled and checked with `--strict-full-review`.
 
-### v4.9.0 — Video Time-Study Research and Deepening
-
-- Start with public-source and representative-scenario research covering cycle segmentation, multiple operators and stations, occlusion handling, exception review, offline privacy, file interoperability, licensing, and deployment cost.
-- Convert the research into an acceptance-driven feature list, then deepen the event contract between visual plugins such as `AKIA-Vision-expansion` and the main application.
-- Carry video sessions, cycle boundaries, confidence, manual corrections, and review records through a traceable workflow. Confirmed cycles enter the v4.7.0 time-study and evidence path, rather than a second time-calculation engine.
-- Improve batch/multi-station analysis, exception-cycle review, task decomposition, baseline/remeasure comparison, and streaming usability for long videos.
-- Keep raw video and frames local by default; exclude them from measurement events, evidence packs, and share packs, retaining only controlled references and necessary statistical summaries.
-
-Completion criteria: research findings include explicit priorities and acceptance measures; at least one end-to-end scenario from video to cycles, time study, and evidence passes; manual corrections are traceable and parameters are reproducible; the plugin event contract has version-compatibility tests; the privacy boundary and raw-video retention policy pass a security review.
-
-### v4.10.0 — Real-Time Acquisition and Embedded Interface Expansion
+### v4.9.0 — Real-Time Acquisition and Embedded Interface Expansion
 
 - Define a unified real-time acquisition adapter contract covering capabilities, discovery, configuration validation, timestamps/units/quality flags, reconnection, buffering and backpressure, and health diagnostics.
 - On top of the existing OPC UA, Modbus TCP, MQTT, serial-gauge, and CMM DMIS support, add at least two industrial or embedded interface families prioritised through community demand.
@@ -136,6 +126,16 @@ Completion criteria: research findings include explicit priorities and acceptanc
 - Before further protocols widen network exposure, the live dashboard and new connectors pass a security review of origin, authentication, and injection. OPC UA and MQTT correctness is a v4.6.x prerequisite, not new scope for this release.
 
 Completion criteria: at least two new interface families complete end-to-end acquisition through simulators or real hardware; data enters the unified MeasurementEvent, the real-time analysis path, and the characteristic and lot views; disconnection, reconnection, ordering, and resource-bound tests pass; existing connectors and project formats remain compatible; third parties can independently implement and validate adapters from the documentation; the live dashboard and new connectors pass a security review of origin, authentication, and injection before more protocols widen network exposure; OPC UA and MQTT correctness is not new scope for this release.
+
+### v4.10.0 — Video Time-Study Research and Deepening
+
+- Start with public-source and representative-scenario research covering cycle segmentation, multiple operators and stations, occlusion handling, exception review, offline privacy, file interoperability, licensing, and deployment cost.
+- Convert the research into an acceptance-driven feature list, then deepen the event contract between visual plugins such as `AKIA-Vision-expansion` and the main application; edge-vision ingestion can reuse the v4.9.0 unified acquisition adapter and health diagnostics foundation.
+- Carry video sessions, cycle boundaries, confidence, manual corrections, and review records through a traceable workflow. Confirmed cycles enter the v4.7.0 time-study and evidence path, rather than a second time-calculation engine.
+- Improve batch/multi-station analysis, exception-cycle review, task decomposition, baseline/remeasure comparison, and streaming usability for long videos.
+- Keep raw video and frames local by default; exclude them from measurement events, evidence packs, and share packs, retaining only controlled references and necessary statistical summaries.
+
+Completion criteria: research findings include explicit priorities and acceptance measures; at least one end-to-end scenario from video to cycles, time study, and evidence passes; manual corrections are traceable and parameters are reproducible; the plugin event contract has version-compatibility tests; the privacy boundary and raw-video retention policy pass a security review.
 
 ### v4.11.0 — Bilingual Interface and Report Localisation
 
@@ -189,7 +189,7 @@ Completion criteria: scrolling, sorting, and editing in the table stay within a 
 - Mixed-model and U-shaped line balancing, kanban quantity calculation, and spaghetti diagrams.
 - Light discrete-event simulation to check line-balance proposals; the random seed is fixed and recorded, and results go into the evidence ledger.
 - Generate work instructions from standard-work combination sheets and time studies.
-- All of the above enter the standard-time, line-balance, and improvement-case evidence chain from v4.7.0. Cycles confirmed in v4.9.0 can feed predetermined-motion analysis, without a second time-calculation engine.
+- All of the above enter the standard-time, line-balance, and improvement-case evidence chain from v4.7.0. Cycles confirmed in v4.10.0 can feed predetermined-motion analysis, without a second time-calculation engine.
 
 Completion criteria: each new method has at least one known-value case with a source; the licensing conclusion for predetermined motion times is documented; mixed-model balancing and simulation scenarios run without a model or a network; the evidence record can restore the input parameters of each new result; older projects remain readable.
 

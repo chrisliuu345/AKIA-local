@@ -116,12 +116,13 @@ class HealthRegistry:
             return state
 
     def mark_error(self, name: str, error: str = "") -> ConnectorHealth:
+        from connectors.sanitize import sanitize_error_text
         with self._lock:
             state = self._states.setdefault(name, ConnectorHealth(name=name))
             now = self._clock()
             state.consecutive_errors += 1
             state.total_errors += 1
-            state.last_error = str(error)[:300]
+            state.last_error = sanitize_error_text(error, max_len=300)
             state.last_error_ts = now
             state.backoff_s = self.backoff_for(state.consecutive_errors)
             state.next_retry_ts = now + state.backoff_s
@@ -129,6 +130,14 @@ class HealthRegistry:
                             if state.consecutive_errors >= self.error_threshold
                             else STATUS_DEGRADED)
             return state
+
+    def update_extra(self, name: str, **fields) -> None:
+        """线程安全地更新数据源诊断扩展字段（缓冲/丢弃/乱序/时钟偏差等）。"""
+        if not fields:
+            return
+        with self._lock:
+            state = self._states.setdefault(name, ConnectorHealth(name=name))
+            state.extra.update(fields)
 
     def backoff_for(self, consecutive_errors: int) -> float:
         """第 n 次连续失败的等待秒数 = base × factor^(n-1)，上限 max。"""

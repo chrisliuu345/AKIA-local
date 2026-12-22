@@ -105,10 +105,14 @@ def probe_network_device(address: str, timeout: float = 3.0) -> DeviceInfo | Non
 
     try:
         host, port_s = address.rsplit(":", 1)
+        host = host.strip().strip("[]")
         port = int(port_s)
+        if not host or not (1 <= port <= 65535):
+            return None
     except ValueError:
         logger.debug("probe_network_device invalid address: %s", address)
         return None
+    from core.devices.protocol import MAX_LINE_LEN
     try:
         with socket.create_connection((host, port), timeout=timeout) as sock:
             sock.settimeout(timeout)
@@ -118,13 +122,21 @@ def probe_network_device(address: str, timeout: float = 3.0) -> DeviceInfo | Non
             sock.sendall(hello)
             deadline = time.time() + timeout
             buf = b""
-            while time.time() < deadline:
+            total_read = 0
+            max_total = MAX_LINE_LEN * 2
+            while time.time() < deadline and total_read < max_total:
                 data = sock.recv(4096)
                 if not data:
                     break
+                total_read += len(data)
                 buf += data
+                if len(buf) > MAX_LINE_LEN and b"\n" not in buf:
+                    logger.warning("probe_network_device line overflow on %s", address)
+                    return None
                 while b"\n" in buf:
                     line, buf = buf.split(b"\n", 1)
+                    if len(line) > MAX_LINE_LEN:
+                        continue
                     msg = decode_message(line.decode("utf-8", errors="replace"))
                     if not msg:
                         continue
