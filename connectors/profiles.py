@@ -110,24 +110,26 @@ def store_profile_secret(profile: ConnectionProfile, field_name: str,
                          secret_value: str | None) -> str | None:
     """将连接器凭据写入加密密钥库并在档案中记录 secret_refs。
 
-    ``secret_value`` 为 None 或空串时删除该密钥引用；同时强校验引用名符合
-    `conn_*` 且满足 `is_secret_key`，防止外部模板诱导明文落盘或覆写无关配置。
+    ``secret_value`` 为 None 或空串时删除该密钥引用并清理 config 残留；
+    强制校验引用名归属当前 profile_id 且满足 is_secret_key，防止跨档案覆写或明文落盘。
     """
     from config.settings import is_secret_key, save_config
 
+    safe_pid = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in profile.profile_id)
+    prefix = f"conn_{safe_pid}_"
     existing_ref = str(profile.secret_refs.get(field_name) or "").strip()
-    if existing_ref.startswith("conn_") and is_secret_key(existing_ref):
+    if existing_ref.startswith(prefix) and is_secret_key(existing_ref):
         ref = existing_ref
     else:
         ref = secret_ref_key(profile.profile_id, field_name)
+    profile.config.pop(field_name, None)
+    profile.config.pop(f"{field_name}_enc", None)
     if not secret_value:
         save_config({ref: None})
         profile.secret_refs.pop(field_name, None)
         return None
     save_config({ref: str(secret_value)})
     profile.secret_refs[field_name] = ref
-    profile.config.pop(field_name, None)
-    profile.config.pop(f"{field_name}_enc", None)
     return ref
 
 

@@ -173,4 +173,5 @@ class HealthRegistry:
             state.consecutive_errors = 0
             state.backoff_s = 0.0
             state.next_retry_ts = 0.0
+            state.last_error = ""
             state.status = STATUS_UNKNOWN

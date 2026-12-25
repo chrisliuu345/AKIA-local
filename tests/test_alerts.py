@@ -119,7 +119,10 @@ def test_webhook_handler_posts(monkeypatch):
         captured["headers"] = dict(req.header_items()).get("Content-type")
         return Resp()
 
+    import connectors.sanitize as sanitize
+
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(sanitize, "urlopen_no_redirect", fake_urlopen)
     import json
     handler = make_webhook_handler("http://x/alerts")
     from core.streaming.alerts import AlertEvent

@@ -9,6 +9,7 @@ TimeseriesStore；独立 CLI 时自动构建 Mock 采集演示流。
 import contextlib
 import argparse
 import asyncio
+import ipaddress
 import json
 import logging
 import math
@@ -69,7 +70,10 @@ def dashboard_url(host: str, port: int, token: str | None = None) -> str:
     ``token`` 只为兼容旧调用方保留，调用结果不包含它。
     """
     _ = token
-    return f"http://{host}:{port}/"
+    norm = str(host or "").strip()
+    if ":" in norm and not norm.startswith("["):
+        norm = f"[{norm}]"
+    return f"http://{norm}:{port}/"
 
 
 def dashboard_security_config() -> dict:
@@ -86,13 +90,27 @@ def dashboard_security_config() -> dict:
 
 def _is_loopback_bind(host: str | None) -> bool:
     norm = (host or "").strip().lower().strip("[]")
-    return norm in LOOPBACK_HOSTS
+    if norm == "localhost":
+        return True
+    if not norm:
+        return False
+    try:
+        return ipaddress.ip_address(norm).is_loopback
+    except ValueError:
+        return False
 
 
 def _normalize_host_port(host_header: str) -> tuple[str, int | None]:
     raw = (host_header or "").strip()
     if not raw or any(ch.isspace() or ch in "/\\@" for ch in raw):
         return "", None
+    # 兼容裸 IPv6 地址（如 ::1）
+    if raw.count(":") > 1 and not raw.startswith("["):
+        try:
+            addr = ipaddress.ip_address(raw)
+        except ValueError:
+            return "", None
+        return str(addr).lower(), None
     try:
         parsed = urlparse(f"http://{raw}")
     except ValueError:
@@ -100,6 +118,10 @@ def _normalize_host_port(host_header: str) -> tuple[str, int | None]:
     if parsed.path or parsed.query or parsed.fragment or parsed.username or parsed.password:
         return "", None
     hostname = (parsed.hostname or "").lower().strip("[]")
+    if not hostname:
+        return "", None
+    with contextlib.suppress(ValueError):
+        hostname = str(ipaddress.ip_address(hostname)).lower()
     try:
         port = parsed.port
     except ValueError:
@@ -118,23 +140,31 @@ def _effective_port(scheme: str, port: int | None) -> int | None:
 
 
 def _host_allowed(host_header: str, *, expected_port: int | None = None,
+                  request_scheme: str = "http",
                   allowed_hosts: tuple[str, ...] = ()) -> bool:
-    """校验 HTTP/WS Host 头，防御 DNS Rebinding。"""
+    """校验 HTTP/WS Host 头，防御 DNS Rebinding 与无端口绕过。"""
     hostname, port = _normalize_host_port(host_header)
     if not hostname:
         return False
+    eff_port = _effective_port((request_scheme or "http").lower(), port)
     allowed_set = set(LOOPBACK_HOSTS)
+    if _is_loopback_bind(hostname):
+        allowed_set.add(hostname)
     for item in allowed_hosts:
         ah, ap = _normalize_host_port(item)
-        if ah:
-            if ap is not None and port is not None and ah == hostname and ap == port:
+        if not ah:
+            continue
+        if ap is not None:
+            if ah == hostname and (eff_port == ap or port == ap):
                 return True
-            if ap is None:
-                allowed_set.add(ah)
+        else:
+            if ah == hostname:
+                return True
+            allowed_set.add(ah)
     if hostname not in allowed_set:
         return False
-    if expected_port is not None and port is not None and port != expected_port:
-        return False
+    if expected_port is not None:
+        return eff_port == expected_port
     return True
 
 
@@ -149,6 +179,8 @@ def _origin_allowed(origin: str, *, expected_port: int | None = None,
         parsed = urlparse(origin.strip())
     except ValueError:
         return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
     scheme = (parsed.scheme or "").lower()
     if scheme not in ("http", "https"):
         return False
@@ -159,6 +191,8 @@ def _origin_allowed(origin: str, *, expected_port: int | None = None,
         return False
     if not hostname:
         return False
+    with contextlib.suppress(ValueError):
+        hostname = str(ipaddress.ip_address(hostname)).lower()
     for raw_allowed in allowed_origins:
         try:
             ap = urlparse(str(raw_allowed).strip())
@@ -167,9 +201,11 @@ def _origin_allowed(origin: str, *, expected_port: int | None = None,
             a_port = _effective_port(a_scheme, ap.port)
         except ValueError:
             continue
+        with contextlib.suppress(ValueError):
+            a_host = str(ipaddress.ip_address(a_host)).lower()
         if a_scheme == scheme and a_host == hostname and a_port == port:
             return True
-    if hostname not in LOOPBACK_HOSTS:
+    if not _is_loopback_bind(hostname):
         return False
     if expected_port is not None and port != expected_port:
         return False
@@ -178,7 +214,7 @@ def _origin_allowed(origin: str, *, expected_port: int | None = None,
 
 def _peer_loopback(host: str | None) -> bool:
     peer = (host or "").lower().removeprefix("::ffff:").strip("[]")
-    return peer in LOOPBACK_HOSTS
+    return _is_loopback_bind(peer)
 
 
 def _cookie_token(header: str) -> str:
@@ -222,6 +258,7 @@ def create_app(bus: StreamBus, store: TimeseriesStore | None = None,
     ws_limit = max(1, int(max_ws_clients))
     ws_qmax = max(1, int(ws_queue_maxsize))
     active_ws: set[WebSocket] = set()
+    ws_slots = 0
 
     class _DowntimePayload(BaseModel):
         line: str = Field(..., min_length=1, max_length=_MAX_FIELD_LEN)
@@ -229,7 +266,19 @@ def create_app(bus: StreamBus, store: TimeseriesStore | None = None,
         reason: str = Field(default="其他", max_length=_MAX_FIELD_LEN)
         device: str = Field(default="", max_length=_MAX_FIELD_LEN)
 
-    app = FastAPI(title="AKIA 实时看板", docs_url=None, redoc_url=None)
+    @contextlib.asynccontextmanager
+    async def _lifespan(_app):
+        try:
+            yield
+        finally:
+            sockets = list(active_ws)
+            if sockets:
+                await asyncio.gather(
+                    *(ws.close(code=1001) for ws in sockets),
+                    return_exceptions=True,
+                )
+
+    app = FastAPI(title="AKIA 实时看板", docs_url=None, redoc_url=None, lifespan=_lifespan)
 
     def _presented_token(headers) -> str:
         header = headers.get("authorization", "")
@@ -251,9 +300,11 @@ def create_app(bus: StreamBus, store: TimeseriesStore | None = None,
 
     @app.middleware("http")
     async def _auth_middleware(request, call_next):
+        req_scheme = (request.url.scheme or "http").lower()
         if not _host_allowed(
             request.headers.get("host", ""),
             expected_port=bind_port,
+            request_scheme=req_scheme,
             allowed_hosts=allowed_hosts_t,
         ):
             resp = PlainTextResponse("403 拒绝非允许的 Host 头", status_code=403)
@@ -268,13 +319,21 @@ def create_app(bus: StreamBus, store: TimeseriesStore | None = None,
             _apply_security_headers(resp)
             return resp
         host_name, _ = _normalize_host_port(request.headers.get("host", ""))
-        has_proxy_hdr = bool(
-            request.headers.get("x-forwarded-for") or request.headers.get("forwarded")
+        has_proxy_hdr = any(
+            request.headers.get(h)
+            for h in (
+                "x-forwarded-for",
+                "forwarded",
+                "x-real-ip",
+                "x-forwarded-host",
+                "x-forwarded-proto",
+                "via",
+            )
         )
         loopback_page = (
             request.method == "GET" and request.url.path == "/"
             and _peer_loopback(None if request.client is None else request.client.host)
-            and host_name in LOOPBACK_HOSTS
+            and _is_loopback_bind(host_name)
             and not has_proxy_hdr
         )
         if not loopback_page and not _authorized(request):
@@ -429,9 +488,12 @@ def create_app(bus: StreamBus, store: TimeseriesStore | None = None,
 
     @app.websocket("/ws/stream")
     async def stream(ws: WebSocket):
+        nonlocal ws_slots
+        ws_scheme = "https" if (ws.url.scheme or "").lower() == "wss" else "http"
         if not _host_allowed(
             ws.headers.get("host", ""),
             expected_port=bind_port,
+            request_scheme=ws_scheme,
             allowed_hosts=allowed_hosts_t,
         ):
             await ws.close(code=1008)
@@ -448,63 +510,72 @@ def create_app(bus: StreamBus, store: TimeseriesStore | None = None,
             if not (supplied and secrets.compare_digest(supplied, auth_token)):
                 await ws.close(code=1008)
                 return
-        if len(active_ws) >= ws_limit:
+        # 单事件循环内原子占位，防止 await ws.accept() 间隙的并发 TOCTOU
+        if ws_slots >= ws_limit:
             await ws.close(code=1013)
             return
-        await ws.accept()
-        active_ws.add(ws)
-        loop = asyncio.get_running_loop()
-        queue: asyncio.Queue = asyncio.Queue(maxsize=ws_qmax)
-        device = ws.query_params.get("device", "")
-
-        def _enqueue_drop_oldest(item: str) -> None:
-            if queue.full():
-                with contextlib.suppress(asyncio.QueueEmpty):
-                    queue.get_nowait()
-            with contextlib.suppress(asyncio.QueueFull):
-                queue.put_nowait(item)
-
-        def on_batch(samples):
-            if not samples:
-                return
-            if device and samples[0].device != device:
-                return
-            finite_rows = [
-                {"dev": s.device, "t": s.ts, "ch": s.channel, "v": s.value}
-                for s in samples
-                if math.isfinite(s.value) and math.isfinite(s.ts)
-            ]
-            if not finite_rows:
-                return
-            payload = json.dumps(
-                {"type": "batch", "samples": finite_rows},
-                allow_nan=False,
-            )
-            with contextlib.suppress(RuntimeError):
-                loop.call_soon_threadsafe(_enqueue_drop_oldest, payload)
-
-        if device:
-            unsub = bus.subscribe(device, on_batch)
-        else:
-            unsub = bus.subscribe(None, on_batch)
-
-        async def sender():
-            try:
-                while True:
-                    await ws.send_text(await queue.get())
-            except Exception:
-                pass  # 客户端硬断连/服务端停机 — receive 循环处结束并由 finally 清理
-
-        task = loop.create_task(sender())
+        ws_slots += 1
+        unsub = None
+        task = None
         try:
+            await ws.accept()
+            active_ws.add(ws)
+            loop = asyncio.get_running_loop()
+            queue: asyncio.Queue = asyncio.Queue(maxsize=ws_qmax)
+            device = ws.query_params.get("device", "")
+
+            def _enqueue_drop_oldest(item: str) -> None:
+                if queue.full():
+                    with contextlib.suppress(asyncio.QueueEmpty):
+                        queue.get_nowait()
+                with contextlib.suppress(asyncio.QueueFull):
+                    queue.put_nowait(item)
+
+            def on_batch(samples):
+                if not samples:
+                    return
+                if device and samples[0].device != device:
+                    return
+                finite_rows = [
+                    {"dev": s.device, "t": s.ts, "ch": s.channel, "v": s.value}
+                    for s in samples
+                    if math.isfinite(s.value) and math.isfinite(s.ts)
+                ]
+                if not finite_rows:
+                    return
+                payload = json.dumps(
+                    {"type": "batch", "samples": finite_rows},
+                    allow_nan=False,
+                )
+                with contextlib.suppress(RuntimeError):
+                    loop.call_soon_threadsafe(_enqueue_drop_oldest, payload)
+
+            unsub = bus.subscribe(device or None, on_batch)
+
+            async def sender():
+                try:
+                    while True:
+                        await ws.send_text(await queue.get())
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    with contextlib.suppress(Exception):
+                        await ws.close()
+
+            task = loop.create_task(sender())
             while True:
                 await ws.receive_text()  # 客户端心跳/测试周期，断连即抛异常
         except WebSocketDisconnect:
             pass  # 客户端主动断开属正常路径
         finally:
+            ws_slots -= 1
             active_ws.discard(ws)
-            task.cancel()
-            unsub()
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+            if callable(unsub):
+                unsub()
             with contextlib.suppress(Exception):
                 await ws.close()
 

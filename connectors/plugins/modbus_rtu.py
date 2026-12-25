@@ -77,6 +77,14 @@ def _normalize_register_specs(raw: dict, *, strict: bool = False) -> list[dict]:
     return specs
 
 
+def _read_holding_registers(client, address: int, count: int, unit_id: int):
+    """兼容 pymodbus>=3.15（device_id=）与旧版/测试桩（slave=）。"""
+    try:
+        return client.read_holding_registers(address, count=count, device_id=unit_id)
+    except TypeError:
+        return client.read_holding_registers(address, count=count, slave=unit_id)
+
+
 def _decode_registers(regs: list[int], offset: int, dtype: str, byteorder: str = "big") -> float:
     if dtype == "uint16":
         return float(int(regs[offset]) & 0xFFFF)
@@ -113,8 +121,19 @@ class Connector(ConnectorBase):
         super().__init__(config.get("name", "modbus-rtu-01"), config)
         self._client = None
         self._client_factory = client_factory
-        self._specs = _normalize_register_specs(self.config.get("registers") or {})
-        self._slave = int(self.config.get("slave", 1))
+        self._specs: list[dict] = []
+        self._slave = 1
+        self._byteorder = "big"
+        self._load_runtime_params()
+
+    def _load_runtime_params(self) -> None:
+        """从 config 安全加载运行期参数；非法配置留待 validate_config/open 明确报错。"""
+        with contextlib.suppress(KeyError, TypeError, ValueError):
+            self._specs = _normalize_register_specs(self.config.get("registers") or {})
+        raw_slave = self.config.get("slave", 1)
+        if not isinstance(raw_slave, bool):
+            with contextlib.suppress(TypeError, ValueError):
+                self._slave = int(raw_slave)
         self._byteorder = str(self.config.get("byteorder") or "big").strip().lower()
 
     @classmethod
@@ -143,12 +162,16 @@ class Connector(ConnectorBase):
         parity = str(config.get("parity", "N")).strip().upper()
         if parity not in _VALID_PARITIES:
             errors.append(f"parity 仅支持 {list(_VALID_PARITIES)}，收到 {parity!r}")
-        try:
-            slave = int(config.get("slave", 1))
-            if not (1 <= slave <= 247):
-                errors.append(f"slave 从站号超出范围 1..247: {slave}")
-        except (TypeError, ValueError):
-            errors.append("slave 必须为整数")
+        raw_slave = config.get("slave", 1)
+        if isinstance(raw_slave, bool):
+            errors.append("slave 必须为整数（不得为 bool）")
+        else:
+            try:
+                slave = int(raw_slave)
+                if not (1 <= slave <= 247):
+                    errors.append(f"slave 从站号超出范围 1..247: {slave}")
+            except (TypeError, ValueError):
+                errors.append("slave 必须为整数")
         t_err = validate_timeout(config.get("timeout", 1.5))
         if t_err:
             errors.append(t_err)
@@ -199,6 +222,10 @@ class Connector(ConnectorBase):
         errors = self.validate_config(self.config)
         if errors:
             raise ValueError("; ".join(errors))
+        self.close()
+        self._specs = _normalize_register_specs(self.config.get("registers") or {}, strict=True)
+        self._slave = int(self.config.get("slave", 1))
+        self._byteorder = str(self.config.get("byteorder") or "big").strip().lower()
         port = str(self.config.get("port") or self.config.get("tty")).strip()
         kwargs = {
             "port": port,
@@ -215,6 +242,8 @@ class Connector(ConnectorBase):
                 raise ImportError("需要安装 pymodbus（pip install -r requirements-connectors.txt）")
             client = ModbusSerialClient(**kwargs)
         if not client.connect():
+            with contextlib.suppress(Exception):
+                client.close()
             raise ConnectionError(f"Modbus RTU 串口连接失败: {port}")
         self._client = client
 
@@ -241,9 +270,12 @@ class Connector(ConnectorBase):
             for s in self._specs
         )
         count = max_end - min_addr
-        result = self._client.read_holding_registers(
-            min_addr, count=count, slave=self._slave
-        )
+        try:
+            result = _read_holding_registers(
+                self._client, min_addr, count=count, unit_id=self._slave
+            )
+        except Exception as exc:
+            raise ConnectionError(f"Modbus RTU 读寄存器失败: {exc}") from exc
         if getattr(result, "isError", lambda: False)():
             raise ConnectionError(f"Modbus RTU 读寄存器错误: {result}")
         regs = getattr(result, "registers", None)

@@ -37,12 +37,12 @@ SENSITIVE_SUFFIXES = (
     "_private_key",
 )
 
-# 脱敏正则：URL user:pass@ 与 user@、Bearer/Basic 头、key=val / "key": "val" 敏感参数
-_URL_USERPASS_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.\-]*://)([^/\s@:]+):([^/\s@]+)@")
-_URL_USERONLY_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.\-]*://)([^/\s@]+)@")
+# 脱敏正则：仅匹配 authority 段内的 user:pass@ 与 user@（不跨越 ?/#，贪婪吃掉密码中的 @）
+_URL_USERPASS_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.\-]*://)([^/\s?#@:]+):([^/\s?#]+)@")
+_URL_USERONLY_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.\-]*://)([^/\s?#]+)@")
 _AUTH_HDR_RE = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9\-._~+/]+=*")
 _KV_SECRET_RE = re.compile(
-    r"""(?i)(["']?\b(?:password|passwd|token|secret|api_key|apikey|passphrase|authorization|hmac_secret)\b["']?)"""
+    r"""(?i)(["']?\b[A-Za-z0-9_]*(?:password|passwd|token|secret|api_key|apikey|passphrase|private_key|authorization)\b["']?)"""
     r"""(\s*[:=]\s*["']?)([^\s,;\"'&}]+)"""
 )
 
@@ -63,9 +63,7 @@ _NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
 
 
 def urlopen_no_redirect(req, timeout: float = 5.0):
-    """发起禁止自动重定向的 HTTP(S) 请求（保留测试 monkeypatch urlopen 兼容）。"""
-    if getattr(urllib.request.urlopen, "__module__", "") != "urllib.request":
-        return urllib.request.urlopen(req, timeout=timeout)
+    """发起禁止自动重定向的 HTTP(S) 请求（测试直接 patch 本函数作为接缝）。"""
     return _NO_REDIRECT_OPENER.open(req, timeout=timeout)
 
 
@@ -78,17 +76,17 @@ def is_nested_secret_key(key: str) -> bool:
 
 
 def url_has_embedded_credentials(url: str) -> bool:
-    """检测 URL/端点字符串是否携带明文 `user:pass@` 或 `user@` 用户信息段。"""
+    """检测 URL/端点字符串 authority 段是否携带明文 `user:pass@` 或 `user@` 用户信息。"""
     text = str(url or "").strip()
     if not text:
         return False
-    if _URL_USERPASS_RE.search(text) or _URL_USERONLY_RE.search(text):
-        return True
     try:
         parsed = urlparse(text)
     except ValueError:
-        return False
-    return bool(parsed.username or parsed.password)
+        return bool(_URL_USERPASS_RE.search(text) or _URL_USERONLY_RE.search(text))
+    if parsed.scheme and parsed.netloc:
+        return bool(parsed.username is not None or parsed.password is not None or "@" in parsed.netloc)
+    return bool(_URL_USERPASS_RE.search(text) or _URL_USERONLY_RE.search(text))
 
 
 def sanitize_error_text(text: object, max_len: int = 300) -> str:

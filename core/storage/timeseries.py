@@ -34,6 +34,7 @@ class TimeseriesStore:
         self._path = Path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._closed = False
         self._conn = sqlite3.connect(str(self._path), check_same_thread=False)
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA synchronous=NORMAL")
@@ -78,13 +79,21 @@ class TimeseriesStore:
             for row in self._conn.execute("PRAGMA table_info(measurements)").fetchall()
         }
         if "unit" not in cols:
-            self._conn.execute(
-                "ALTER TABLE measurements ADD COLUMN unit TEXT NOT NULL DEFAULT ''"
-            )
+            try:
+                self._conn.execute(
+                    "ALTER TABLE measurements ADD COLUMN unit TEXT NOT NULL DEFAULT ''"
+                )
+            except sqlite3.OperationalError as exc:
+                if "duplicate column name" not in str(exc).lower():
+                    raise
         if "quality" not in cols:
-            self._conn.execute(
-                "ALTER TABLE measurements ADD COLUMN quality TEXT NOT NULL DEFAULT 'good'"
-            )
+            try:
+                self._conn.execute(
+                    "ALTER TABLE measurements ADD COLUMN quality TEXT NOT NULL DEFAULT 'good'"
+                )
+            except sqlite3.OperationalError as exc:
+                if "duplicate column name" not in str(exc).lower():
+                    raise
 
     def insert_samples(self, samples: list[Sample]) -> int:
         if not samples:
@@ -104,6 +113,8 @@ class TimeseriesStore:
         if not rows:
             return 0
         with self._lock:
+            if self._closed:
+                return 0
             self._conn.executemany(
                 "INSERT INTO measurements (device, channel, ts, value, unit, quality) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
@@ -173,6 +184,8 @@ class TimeseriesStore:
         bucket = max(1, int(bucket_s))
         until = float(until_ts if until_ts is not None else time.time())
         with self._lock:
+            if self._closed:
+                return 0
             cur = self._conn.execute(
                 """
                 INSERT INTO measurements_1m
@@ -183,6 +196,7 @@ class TimeseriesStore:
                     SELECT device, channel, value,
                            CAST(ts / :bucket AS INTEGER) * :bucket AS b
                     FROM measurements
+                    WHERE ts < :until AND quality NOT IN ('bad', 'stale')
                 )
                 WHERE b + :bucket <= :until
                 GROUP BY device, channel, b
@@ -254,14 +268,18 @@ class TimeseriesStore:
 
     def prune_older_than(self, cutoff_ts: float) -> int:
         with self._lock:
+            if self._closed:
+                return 0
             cur = self._conn.execute("DELETE FROM measurements WHERE ts < ?", (cutoff_ts,))
             self._conn.commit()
             return cur.rowcount
 
     def close(self) -> None:
         with self._lock:
-            with contextlib.suppress(sqlite3.Error):
-                self._conn.close()
+            if not self._closed:
+                self._closed = True
+                with contextlib.suppress(sqlite3.Error):
+                    self._conn.close()
 
 
 @dataclass

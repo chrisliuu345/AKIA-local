@@ -63,8 +63,8 @@ class SimulatedModbusRtuClient:
     def close(self) -> None:
         self.connected = False
 
-    def read_holding_registers(self, address: int, *, count: int = 1, slave: int = 1):
-        _ = slave
+    def read_holding_registers(self, address: int, *, count: int = 1, device_id: int = 1):
+        _ = device_id
         if not self.connected or self.fail_reads:
             return _FakeRegisterResponse(registers=None, error=True)
         vals = [int(self.registers.get(address + i, 0)) & 0xFFFF for i in range(count)]
@@ -78,6 +78,7 @@ class LocalHttpDeviceSimulator:
         self.token = token
         self._payload_fn = payload_fn
         self._seq = 0
+        self._seq_lock = threading.Lock()
         self.fail_mode = False
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -88,6 +89,7 @@ class LocalHttpDeviceSimulator:
         return f"http://127.0.0.1:{self.port}/metrics"
 
     def start(self) -> LocalHttpDeviceSimulator:
+        self.stop()
         sim = self
 
         class _Handler(BaseHTTPRequestHandler):
@@ -106,14 +108,16 @@ class LocalHttpDeviceSimulator:
                         self.send_response(401)
                         self.end_headers()
                         return
-                sim._seq += 1
+                with sim._seq_lock:
+                    sim._seq += 1
+                    seq = sim._seq
                 if callable(sim._payload_fn):
-                    data = sim._payload_fn(sim._seq)
+                    data = sim._payload_fn(seq)
                 else:
                     data = {
-                        "seq": sim._seq,
+                        "seq": seq,
                         "ts": time.time(),
-                        "metrics": {"diameter": 10.0 + 0.01 * sim._seq, "temp": 25.4},
+                        "metrics": {"diameter": 10.0 + 0.01 * seq, "temp": 25.4},
                     }
                 raw = json.dumps(data).encode("utf-8")
                 self.send_response(200)
@@ -187,7 +191,7 @@ class FaultInjectableAdapter(ConnectorBase):
         errors = super().validate_config(config)
         if errors:
             return errors
-        if not str(config.get("channel") or "CH0").strip():
+        if "channel" in config and not str(config.get("channel") or "").strip():
             errors.append("channel 不能为空")
         if config.get("invalid_trigger"):
             errors.append("配置触发拒绝")

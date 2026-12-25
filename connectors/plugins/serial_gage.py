@@ -17,10 +17,18 @@ PLUGIN = {"name": "serial_gage", "category": "gage",
           "description": "RS232/USB 量具采集（逐行数值传输设备）",
           "install_hint": "内置 pyserial 支持"}
 
+try:
+    import serial
+    AVAILABLE = True
+except ImportError:
+    serial = None
+    AVAILABLE = False
+
 _NUM = re.compile(r"[-+]?\d+(?:\.\d+)?")
 
 
 class Connector(ConnectorBase):
+    AVAILABLE = AVAILABLE
     CAPABILITIES = AdapterCapabilities(
         supports_discovery=True,
         supports_quality=True,
@@ -39,6 +47,16 @@ class Connector(ConnectorBase):
             return errors
         if not str(config.get("tty") or "").strip():
             errors.append("串口量具缺少 tty 串口号")
+        raw_baud = config.get("baud", 9600)
+        if isinstance(raw_baud, bool):
+            errors.append("baud 必须为整数（不得为 bool）")
+        else:
+            try:
+                baud = int(raw_baud)
+                if not (300 <= baud <= 921600):
+                    errors.append(f"baud 超出合理范围: {baud}")
+            except (TypeError, ValueError):
+                errors.append("baud 必须为整数")
         return errors
 
     @classmethod
@@ -55,18 +73,25 @@ class Connector(ConnectorBase):
         return bool(self._serial and self._serial.is_open)
 
     def open(self) -> None:
-        import serial
-        self._serial = serial.Serial(self.config["tty"],
-                                     baudrate=int(self.config.get("baud", 9600)),
-                                     timeout=0.5)
+        errors = self.validate_config(self.config)
+        if errors:
+            raise ValueError("; ".join(errors))
+        if not AVAILABLE or serial is None:
+            raise ImportError("需要安装 pyserial")
+        self.close()
+        self._serial = serial.Serial(
+            str(self.config["tty"]).strip(),
+            baudrate=int(self.config.get("baud", 9600)),
+            timeout=0.5,
+        )
 
     def poll(self) -> list:
         if not self._serial or not self._serial.is_open:
             return []
         try:
             raw = self._serial.read(4096)
-        except Exception:
-            return []
+        except Exception as exc:
+            raise ConnectionError(f"串口量具读取失败: {exc}") from exc
         if not raw:
             return []
         self._buf += raw.decode("utf-8", errors="replace")

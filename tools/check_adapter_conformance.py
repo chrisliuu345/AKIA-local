@@ -19,12 +19,14 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib
 import json
 import math
 import sys
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -71,6 +73,40 @@ def _check_static_contract(cls) -> list[dict]:
     return results
 
 
+def _check_plugin_static_contract(cls) -> list[dict]:
+    results = _check_static_contract(cls)
+    mod = sys.modules.get(getattr(cls, "__module__", ""))
+    has_available = hasattr(cls, "AVAILABLE") or (mod is not None and hasattr(mod, "AVAILABLE"))
+    results.append({
+        "check": "available_flag_declared",
+        "ok": has_available,
+        "detail": f"available={getattr(cls, 'AVAILABLE', getattr(mod, 'AVAILABLE', None))!r}",
+    })
+    has_val = callable(getattr(cls, "validate_config", None))
+    val_empty_ok = False
+    val_empty_detail: object = "missing"
+    if has_val:
+        try:
+            empty_res = cls.validate_config({})
+            val_empty_ok = isinstance(empty_res, list)
+            val_empty_detail = empty_res
+        except Exception as exc:  # noqa: BLE001 - 静态检查需捕获任意第三方校验异常
+            val_empty_detail = str(exc)
+    results.append({
+        "check": "validate_config_accepts_empty_dict",
+        "ok": val_empty_ok,
+        "detail": val_empty_detail,
+    })
+    close_fn = getattr(cls, "close", None)
+    close_overridden = callable(close_fn) and close_fn is not ConnectorBase.close
+    results.append({
+        "check": "close_implemented",
+        "ok": close_overridden,
+        "detail": f"overridden={close_overridden}",
+    })
+    return results
+
+
 def verify_adapter_instance(
     cls,
     valid_config: dict,
@@ -78,6 +114,7 @@ def verify_adapter_instance(
     *,
     factory=None,
     post_open_hook=None,
+    fault_inject_hook=None,
 ) -> dict:
     """对任意适配器类执行完整的 8 项契约一致性检查。"""
     checks = _check_static_contract(cls)
@@ -95,6 +132,7 @@ def verify_adapter_instance(
     samples: list[Sample] = []
     life_ok = False
     life_detail = ""
+    diag: object = {}
     try:
         adapter.open()
         if callable(post_open_hook):
@@ -109,6 +147,9 @@ def verify_adapter_instance(
     except Exception as exc:  # noqa: BLE001 - 验收工具需捕获任意第三方适配器异常并记为失败
         life_detail = str(exc)
         diag = {}
+    finally:
+        with contextlib.suppress(Exception):
+            adapter.close()
     checks.append({"check": "lifecycle_open_poll_close", "ok": life_ok, "detail": life_detail})
 
     # 4. 样本有限值与质量标记合法 + _sample 拒绝 NaN
@@ -130,18 +171,38 @@ def verify_adapter_instance(
         "detail": f"samples_ok={samples_ok}, nan_rejected={nan_rejected}",
     })
 
-    # 5. 重开恢复能力
+    # 5. 断线/注错与重开恢复能力
     reopen_ok = False
+    fault_detail = ""
     try:
         adapter.open()
         if callable(post_open_hook):
             post_open_hook(adapter)
+        fault_observed = True
+        if callable(fault_inject_hook):
+            fault_inject_hook(adapter, True)
+            fault_observed = False
+            try:
+                adapter.poll()
+            except Exception as exc:  # noqa: BLE001 - 预期注错时 poll 抛错
+                fault_observed = True
+                fault_detail = f"fault_raised={type(exc).__name__}"
+            finally:
+                fault_inject_hook(adapter, False)
+            adapter.close()
+            adapter.open()
+            if callable(post_open_hook):
+                post_open_hook(adapter)
         s2 = list(adapter.poll() or [])
-        reopen_ok = bool(adapter.is_connected()) and len(s2) > 0
-        adapter.close()
-    except Exception:  # noqa: BLE001 - 验收工具需捕获任意第三方重连异常并记为失败
+        reopen_ok = fault_observed and bool(adapter.is_connected()) and len(s2) > 0
+        reopen_detail = f"reopen_ok={reopen_ok}" + (f", {fault_detail}" if fault_detail else "")
+    except Exception as exc:  # noqa: BLE001 - 验收工具需捕获任意第三方重连异常并记为失败
         reopen_ok = False
-    checks.append({"check": "reconnect_recovery", "ok": reopen_ok, "detail": f"reopen_ok={reopen_ok}"})
+        reopen_detail = f"reopen_ok=False, err={exc}"
+    finally:
+        with contextlib.suppress(Exception):
+            adapter.close()
+    checks.append({"check": "reconnect_recovery", "ok": reopen_ok, "detail": reopen_detail})
 
     # 6. 流质量护栏兼容（重复/乱序/时钟偏差）
     guard_ok = False
@@ -150,12 +211,18 @@ def verify_adapter_instance(
         guard = StreamQualityGuard(out_of_order_window_s=10.0, clock_skew_warn_s=5.0)
         dup = Sample(s0.device, s0.channel, s0.value, s0.ts, unit=s0.unit, seq=s0.seq, source_ts=s0.source_ts)
         late = Sample(s0.device, s0.channel, s0.value + 1.0, s0.ts - 30.0, unit=s0.unit, source_ts=time.time() - 20.0)
-        res = guard.inspect([s0, dup, late])
-        guard_ok = res.duplicate_count == 1 and res.out_of_order_count == 1 and res.clock_skew_warning
+        res1 = guard.inspect([s0])
+        res2 = guard.inspect([dup, late])
+        guard_ok = (
+            len(res1.accepted) == 1
+            and res2.duplicate_count == 1
+            and res2.out_of_order_count == 1
+            and res2.clock_skew_warning
+        )
     checks.append({"check": "stream_quality_guard_interop", "ok": guard_ok, "detail": f"guard_ok={guard_ok}"})
 
-    # 7. diagnostics 无凭据泄漏（递归扫描全部敏感键）
-    from connectors.sanitize import is_nested_secret_key
+    # 7. diagnostics 无凭据泄漏（递归扫描全部敏感键；lifecycle 失败时不得误报通过）
+    from connectors.sanitize import is_nested_secret_key, sanitize_error_text, url_has_embedded_credentials
 
     def _collect_secrets(obj) -> list[str]:
         found: list[str] = []
@@ -170,12 +237,63 @@ def verify_adapter_instance(
                 found.extend(_collect_secrets(item))
         return found
 
-    diag_str = json.dumps(diag, ensure_ascii=False)
-    leaked = any(secret in diag_str for secret in _collect_secrets(valid_config))
+    serializable = True
+    diag_str = ""
+    if not life_ok or not isinstance(diag, dict):
+        diag_ok = False
+        diag_detail = "lifecycle failed or diagnostics not a dict"
+    else:
+        try:
+            diag_str = json.dumps(diag, ensure_ascii=False)
+        except TypeError as exc:
+            serializable = False
+            diag_ok = False
+            diag_detail = f"diagnostics not JSON-serializable: {exc}"
+        if serializable:
+            leaked = any(secret in diag_str for secret in _collect_secrets(valid_config))
+            diag_ok = not leaked
+            diag_detail = "clean" if not leaked else "secret leaked in diagnostics"
     checks.append({
         "check": "diagnostics_no_secret_leak",
-        "ok": isinstance(diag, dict) and not leaked,
-        "detail": "clean" if not leaked else "secret leaked in diagnostics",
+        "ok": diag_ok,
+        "detail": diag_detail,
+    })
+
+    # 8. 凭据命名空间隔离与 URL 凭据守卫
+    orig_cfg = getattr(adapter, "config", None)
+    blocked_non_conn = False
+    secret_detail = ""
+    try:
+        if isinstance(orig_cfg, dict) and callable(getattr(adapter, "resolve_secret", None)):
+            saved_refs = orig_cfg.get("secret_refs")
+            saved_had_refs = "secret_refs" in orig_cfg
+            orig_cfg["secret_refs"] = {
+                "token": "llm_openai_api_key",
+                "password": "dashboard_port",
+            }
+            try:
+                with patch("config.settings.get_secret", return_value="sentinel-non-conn-secret"):
+                    v1 = adapter.resolve_secret("token", "")
+                    v2 = adapter.resolve_secret("password", "")
+                blocked_non_conn = (v1 == "" and v2 == "")
+                secret_detail = f"non_conn_blocked={blocked_non_conn}"
+            finally:
+                if saved_had_refs:
+                    orig_cfg["secret_refs"] = saved_refs
+                else:
+                    orig_cfg.pop("secret_refs", None)
+    except Exception as exc:  # noqa: BLE001 - 验收工具需捕获任意第三方凭据解析异常
+        secret_detail = str(exc)
+
+    url_guard_ok = (
+        url_has_embedded_credentials("opc.tcp://admin:p@ssword@127.0.0.1:4840")
+        and not url_has_embedded_credentials("http://example.com?email=a@b.com")
+        and "p@ssword" not in sanitize_error_text("err opc.tcp://admin:p@ssword@127.0.0.1:4840")
+    )
+    checks.append({
+        "check": "secret_namespace_and_url_guard",
+        "ok": blocked_non_conn and url_guard_ok,
+        "detail": f"{secret_detail}, url_guard_ok={url_guard_ok}",
     })
 
     passed = all(c["ok"] for c in checks)
@@ -195,12 +313,24 @@ def run_builtin_simulators() -> list[dict]:
             FaultInjectableAdapter,
             valid_config={"name": "sim-1", "channel": "CH0", "unit": "mm"},
             invalid_config={"invalid_trigger": True},
+            fault_inject_hook=lambda adp, inject: setattr(adp, "drop_next_polls", 1 if inject else 0),
         )
     )
 
-    # 2. Modbus RTU (SimulatedModbusRtuClient)
-    sim_rtu = SimulatedModbusRtuClient({0: 254})
-    sim_rtu.set_float32(2, 10.25)
+    # 2. Modbus RTU (每次工厂调用创建独立 SimulatedModbusRtuClient)
+    rtu_holder: dict[str, SimulatedModbusRtuClient] = {}
+
+    def _make_rtu_client(**_kw):
+        cli = SimulatedModbusRtuClient({0: 254})
+        cli.set_float32(2, 10.25)
+        rtu_holder["client"] = cli
+        return cli
+
+    def _rtu_fault(_adp, inject: bool) -> None:
+        cli = rtu_holder.get("client")
+        if cli is not None:
+            cli.fail_reads = inject
+
     reports.append(
         verify_adapter_instance(
             ModbusRtuConnector,
@@ -214,7 +344,8 @@ def run_builtin_simulators() -> list[dict]:
                 },
             },
             invalid_config={"port": "", "slave": 999, "registers": {}},
-            factory=lambda cfg: ModbusRtuConnector(cfg, client_factory=lambda **_kw: sim_rtu),
+            factory=lambda cfg: ModbusRtuConnector(cfg, client_factory=_make_rtu_client),
+            fault_inject_hook=_rtu_fault,
         )
     )
 
@@ -233,6 +364,7 @@ def run_builtin_simulators() -> list[dict]:
                     "units": {"diameter": "mm"},
                 },
                 invalid_config={"mode": "poll", "url": "ftp://user:pass@bad"},
+                fault_inject_hook=lambda _adp, inject: setattr(http_sim, "fail_mode", inject),
             )
         )
     finally:
@@ -287,9 +419,10 @@ def main(argv: list[str] | None = None) -> int:
         if info is None:
             print(f"未找到插件: {args.plugin}", file=sys.stderr)
             return 2
-        checks = _check_static_contract(info.create)
+        checks = _check_plugin_static_contract(info.create)
         reports.append({
             "adapter": f"plugin:{args.plugin}",
+            "mode": "static_only",
             "passed": all(c["ok"] for c in checks),
             "checks": checks,
         })
@@ -310,7 +443,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         for rep in reports:
             mark = "PASS" if rep["passed"] else "FAIL"
-            print(f"[{mark}] {rep['adapter']}")
+            mode_tag = f" ({rep['mode']})" if rep.get("mode") else ""
+            print(f"[{mark}] {rep['adapter']}{mode_tag}")
             for chk in rep["checks"]:
                 cm = "ok" if chk["ok"] else "FAIL"
                 print(f"  - [{cm}] {chk['check']}: {chk['detail']}")

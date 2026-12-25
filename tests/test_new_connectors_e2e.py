@@ -37,6 +37,7 @@ def test_registry_discovers_new_plugins_with_capabilities():
     assert infos["modbus_rtu"].capabilities.supports_discovery is True
 
 
+@pytest.mark.requires_socket
 def test_modbus_rtu_and_http_poll_and_webhook_e2e_into_v480_lot_shift_view(tmp_path):
     # 1. Modbus RTU 模拟器（int16 温度 + float32 孔径）
     sim_rtu = SimulatedModbusRtuClient({0: 245})  # 24.5 °C
@@ -168,3 +169,129 @@ def test_modbus_rtu_and_http_poll_and_webhook_e2e_into_v480_lot_shift_view(tmp_p
         http_sim.stop()
         buf.close()
         ts_store.close()
+
+
+def test_modbus_tcp_nonzero_and_noncontiguous_addresses_and_device_id(monkeypatch):
+    import connectors.plugins.modbus_tcp as modbus_tcp
+
+    calls: list[tuple[int, int, dict]] = []
+
+    class _RegResp:
+        def __init__(self, regs):
+            self.registers = regs
+
+        def isError(self):
+            return False
+
+    class _DeviceIdClient:
+        def __init__(self, *_args, fail_connect=False, **_kwargs):
+            self.connected = False
+            self.fail_connect = fail_connect
+
+        def connect(self):
+            if self.fail_connect:
+                return False
+            self.connected = True
+            return True
+
+        def close(self):
+            self.connected = False
+
+        def read_holding_registers(self, address, *, count=1, device_id=1):
+            calls.append((address, count, {"device_id": device_id}))
+            base = {1: 111, 2: 222, 10: 1000, 11: 9999, 12: 1200}
+            return _RegResp([base.get(address + i, 0) for i in range(count)])
+
+    class _LegacySlaveClient(_DeviceIdClient):
+        def read_holding_registers(self, address, *, count=1, slave=1):
+            calls.append((address, count, {"slave": slave}))
+            return _RegResp([10 + i for i in range(count)])
+
+    monkeypatch.setattr(modbus_tcp, "AVAILABLE", True)
+    monkeypatch.setattr(modbus_tcp, "ModbusTcpClient", _DeviceIdClient, raising=False)
+
+    # 非零起始连续地址 {"CH0": 1, "CH1": 2}
+    c1 = modbus_tcp.Connector({"host": "127.0.0.1", "slave": 3, "registers": {"CH0": 1, "CH1": 2}})
+    c1.open()
+    try:
+        out1 = {s.channel: s.value for s in c1.poll()}
+        assert out1 == {"CH0": 111.0, "CH1": 222.0}
+        assert calls[-1] == (1, 2, {"device_id": 3})
+    finally:
+        c1.close()
+
+    # 非连续地址 {"a": 10, "b": 12}
+    c2 = modbus_tcp.Connector({"host": "127.0.0.1", "slave": 5, "registers": {"a": 10, "b": 12}})
+    c2.open()
+    try:
+        out2 = {s.channel: s.value for s in c2.poll()}
+        assert out2 == {"a": 1000.0, "b": 1200.0}
+        assert calls[-1] == (10, 3, {"device_id": 5})
+    finally:
+        c2.close()
+
+    # 旧版 slave= 回退
+    monkeypatch.setattr(modbus_tcp, "ModbusTcpClient", _LegacySlaveClient, raising=False)
+    c3 = modbus_tcp.Connector({"host": "127.0.0.1", "slave": 2, "registers": {"x": 0, "y": 1}})
+    c3.open()
+    try:
+        assert {s.channel: s.value for s in c3.poll()} == {"x": 10.0, "y": 11.0}
+        assert calls[-1] == (0, 2, {"slave": 2})
+    finally:
+        c3.close()
+
+    # connect() 返回 False 时 is_connected() 为 False
+    monkeypatch.setattr(
+        modbus_tcp, "ModbusTcpClient",
+        lambda *a, **kw: _DeviceIdClient(*a, fail_connect=True, **kw),
+        raising=False,
+    )
+    c4 = modbus_tcp.Connector({"host": "127.0.0.1", "registers": {"CH0": 0}})
+    with pytest.raises(ConnectionError):
+        c4.open()
+    assert c4.is_connected() is False
+
+
+@pytest.mark.requires_socket
+def test_http_ingest_quality_normalization_reopen_and_dual_auth():
+    # 双因子鉴权：同时配置 token 与 hmac_secret 时，仅带其一必须 401
+    hook = HttpIngestConnector({
+        "name": "dual-hook",
+        "mode": "webhook",
+        "bind_host": "127.0.0.1",
+        "bind_port": 0,
+        "path": "/ingest",
+        "token": "tok-dual-1",
+        "hmac_secret": "hmac-dual-2",
+    })
+    hook.open()
+    try:
+        first_port = hook.bound_port
+        # 重复 open() 不泄漏旧端口/线程
+        hook.open()
+        assert hook.is_connected()
+        assert hook.bound_port != 0
+        url = f"http://127.0.0.1:{hook.bound_port}/ingest"
+        payload = {
+            "samples": [
+                {"channel": "c_good", "value": 1.0, "quality": "GOOD"},
+                {"channel": "c_unk", "value": 2.0, "quality": "OK"},
+            ]
+        }
+        with pytest.raises(urllib.error.HTTPError) as e_tok_only:
+            push_webhook_frame(url, payload, token="tok-dual-1")
+        assert e_tok_only.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as e_hmac_only:
+            push_webhook_frame(url, payload, hmac_secret="hmac-dual-2")
+        assert e_hmac_only.value.code == 401
+
+        status, body = push_webhook_frame(url, payload, token="tok-dual-1", hmac_secret="hmac-dual-2")
+        assert status == 200 and body["accepted"] == 2
+        got = {s.channel: s.quality for s in hook.poll()}
+        assert got == {"c_good": "good", "c_unk": "uncertain"}
+        assert first_port > 0
+    finally:
+        hook.close()
+
+    with pytest.raises(ConnectionError):
+        hook.poll()

@@ -26,7 +26,7 @@ class Connector(ConnectorBase):
     AVAILABLE = AVAILABLE
     CAPABILITIES = AdapterCapabilities(
         supports_auth=True,
-        supports_tls=True,
+        supports_tls=False,
         supports_quality=True,
         required_packages=("asyncua",),
         install_hint="pip install -r requirements-connectors.txt",
@@ -59,18 +59,13 @@ class Connector(ConnectorBase):
     def open(self) -> None:
         if not AVAILABLE:
             raise ImportError("需要安装 asyncua")
-        from urllib.parse import urlparse
+        errors = self.validate_config(self.config)
+        if errors:
+            raise ValueError("; ".join(errors))
+        self.close()
         from asyncua.sync import Client
-        from connectors.sanitize import url_has_embedded_credentials
 
-        endpoint = str(self.config.get("endpoint") or "").strip()
-        if not endpoint:
-            raise ConnectionError("OPC-UA 连接失败: 未配置端点")
-        parsed = urlparse(endpoint)
-        if (parsed.scheme or "").lower() != "opc.tcp" or not parsed.hostname:
-            raise ValueError(f"OPC-UA 配置错误: 仅支持 opc.tcp:// 端点 ({endpoint})")
-        if url_has_embedded_credentials(endpoint):
-            raise ValueError("OPC-UA 安全策略禁止在端点 URL 中嵌入明文密码，请使用 username + secret_ref")
+        endpoint = str(self.config["endpoint"]).strip()
         timeout = max(0.5, float(self.config.get("timeout", 4.0)))
         client = Client(endpoint, timeout=timeout)
         username = str(self.config.get("username") or "").strip()
