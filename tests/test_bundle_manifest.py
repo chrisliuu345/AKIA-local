@@ -10,6 +10,8 @@ import ast
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -25,7 +27,10 @@ def _literal_assignment(source: str, name: str):
 
 class TestBuildScriptCollection:
     def test_collect_submodules_lists_dynamic_packages(self):
-        source = (ROOT / "build_pyinstaller.py").read_text(encoding="utf-8")
+        build_path = ROOT / "build_pyinstaller.py"
+        if not build_path.exists():
+            pytest.skip("本地构建脚本未纳入远端公开仓库")
+        source = build_path.read_text(encoding="utf-8")
         collected = _literal_assignment(source, "COLLECT_SUBMODULES")
         assert collected is not None, \
             "build_pyinstaller.py 必须定义 COLLECT_SUBMODULES（动态导入包显式收集）"
@@ -35,7 +40,10 @@ class TestBuildScriptCollection:
             "COLLECT_SUBMODULES 必须接线到 PyInstaller 命令"
 
     def test_build_runs_bundle_verification(self):
-        source = (ROOT / "build_pyinstaller.py").read_text(encoding="utf-8")
+        build_path = ROOT / "build_pyinstaller.py"
+        if not build_path.exists():
+            pytest.skip("本地构建脚本未纳入远端公开仓库")
+        source = build_path.read_text(encoding="utf-8")
         assert "verify_bundle.py" in source, \
             "构建收尾必须调用产物完整性校验（tools/verify_bundle.py）"
 

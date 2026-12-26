@@ -144,10 +144,10 @@ def create_drivers(specs: list[dict]) -> tuple[list, list[tuple[str, str]]]:
         name = str(spec.get("name") or spec.get("plugin") or "connector")
         try:
             config = dict(spec.get("config") or {})
-            config.setdefault("name", name)
+            config["name"] = name
             drivers.append(create_connector(str(spec.get("plugin")), config))
         except Exception as e:
-            from connectors.sanitize import sanitize_error_text
+            from core.sanitize import sanitize_error_text
             msg = sanitize_error_text(e)
             logger.warning("connector %s 初始化失败: %s", name, msg)
             errors.append((name, msg))

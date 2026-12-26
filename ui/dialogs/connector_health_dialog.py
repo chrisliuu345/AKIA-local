@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QItemSelectionModel, Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -27,14 +27,38 @@ from PySide6.QtWidgets import (
 
 from connectors.health import STATUS_COLORS, STATUS_LABELS
 from core.i18n import i18n
+from core.sanitize import sanitize_error_text
 from ui.theme import BUTTON_PRIMARY_STRETCH, BUTTON_SECONDARY
 
-_HEALTH_COLUMNS = (
-    "数据源", "类型", "状态", "连续失败", "累计样本",
-    "缓冲/丢弃", "乱序/重复", "时钟偏差", "最近成功", "最近错误", "下次重试",
+_HEALTH_COLUMN_KEYS = (
+    "connector_health.col_source",
+    "connector_health.col_type",
+    "connector_health.col_status",
+    "connector_health.col_failures",
+    "connector_health.col_samples",
+    "connector_health.col_buffer_drop",
+    "connector_health.col_ooo_dup",
+    "connector_health.col_clock_skew",
+    "connector_health.col_last_ok",
+    "connector_health.col_last_error",
+    "connector_health.col_next_retry",
 )
-_PLUGIN_COLUMNS = ("插件", "类别", "可用", "能力", "安装指引", "说明")
-_PROFILE_COLUMNS = ("档案名称", "插件", "启用", "映射模板", "凭据引用", "配置校验")
+_PLUGIN_COLUMN_KEYS = (
+    "connector_health.col_plugin",
+    "connector_health.col_category",
+    "connector_health.col_available",
+    "connector_health.col_capabilities",
+    "connector_health.col_install_hint",
+    "connector_health.col_description",
+)
+_PROFILE_COLUMN_KEYS = (
+    "connector_health.col_profile_name",
+    "connector_health.col_plugin",
+    "connector_health.col_enabled",
+    "connector_health.col_mapping",
+    "connector_health.col_secret_refs",
+    "connector_health.col_validation",
+)
 
 
 def _fmt_ts(ts: float) -> str:
@@ -48,16 +72,28 @@ def _fmt_capabilities(caps) -> str:
         return "—"
     tags = []
     if getattr(caps, "supports_discovery", False):
-        tags.append("发现")
+        tags.append(i18n.tr("connector_health.cap_discovery"))
     if getattr(caps, "supports_push", False):
-        tags.append("推送")
+        tags.append(i18n.tr("connector_health.cap_push"))
     if getattr(caps, "supports_auth", False):
-        tags.append("鉴权")
+        tags.append(i18n.tr("connector_health.cap_auth"))
     if getattr(caps, "supports_tls", False):
-        tags.append("TLS")
+        tags.append(i18n.tr("connector_health.cap_tls"))
     if getattr(caps, "supports_source_ts", False):
-        tags.append("源时间戳")
-    return " / ".join(tags) if tags else "轮询"
+        tags.append(i18n.tr("connector_health.cap_source_ts"))
+    return " / ".join(tags) if tags else i18n.tr("connector_health.cap_poll")
+
+
+def _scan_endpoints(targets: list[tuple[str, object]]) -> list[dict]:
+    found: list[dict] = []
+    for _name, fn in targets:
+        try:
+            items = fn(timeout_s=1.0) or []
+            for item in items:
+                found.append(item if isinstance(item, dict) else {"endpoint": str(item)})
+        except Exception:
+            continue
+    return found
 
 
 class ConnectorHealthDialog(QDialog):
@@ -68,6 +104,9 @@ class ConnectorHealthDialog(QDialog):
         super().__init__(parent)
         self.registry = registry
         self.runner = runner
+        self._discover_btn: QPushButton | None = None
+        self._last_discovered_endpoints: list[dict] = []
+        self._status_pinned_until: float = 0.0
         self.setWindowTitle(i18n.tr("connector_health.title"))
         self.resize(1020, 520)
         self._setup_ui()
@@ -75,7 +114,7 @@ class ConnectorHealthDialog(QDialog):
         if auto_refresh_ms:
             self._timer = QTimer(self)
             self._timer.setInterval(auto_refresh_ms)
-            self._timer.timeout.connect(self.refresh)
+            self._timer.timeout.connect(self._on_timer_refresh)
             self._timer.start()
 
     def _setup_ui(self):
@@ -84,9 +123,9 @@ class ConnectorHealthDialog(QDialog):
         layout.setSpacing(8)
 
         self.tabs = QTabWidget()
-        self.health_table = self._make_table(list(_HEALTH_COLUMNS))
-        self.plugin_table = self._make_table(list(_PLUGIN_COLUMNS))
-        self.profile_table = self._make_table(list(_PROFILE_COLUMNS))
+        self.health_table = self._make_table([i18n.tr(k) for k in _HEALTH_COLUMN_KEYS])
+        self.plugin_table = self._make_table([i18n.tr(k) for k in _PLUGIN_COLUMN_KEYS])
+        self.profile_table = self._make_table([i18n.tr(k) for k in _PROFILE_COLUMN_KEYS])
         self.tabs.addTab(self.health_table, i18n.tr("connector_health.tab_runtime"))
         self.tabs.addTab(self.plugin_table, i18n.tr("connector_health.tab_plugins"))
         self.tabs.addTab(self.profile_table, i18n.tr("connector_health.tab_profiles"))
@@ -107,6 +146,8 @@ class ConnectorHealthDialog(QDialog):
             btn = QPushButton(i18n.tr(key))
             btn.setStyleSheet(BUTTON_SECONDARY)
             btn.clicked.connect(slot)
+            if key == "connector_health.discover":
+                self._discover_btn = btn
             bar.addWidget(btn)
         close_btn = QPushButton(i18n.tr("connector_health.close"))
         close_btn.setStyleSheet(BUTTON_PRIMARY_STRETCH)
@@ -127,19 +168,41 @@ class ConnectorHealthDialog(QDialog):
         table.horizontalHeader().setStretchLastSection(True)
         return table
 
+    def _set_action_status(self, text: str, pin_s: float = 6.0, tooltip: str = "") -> None:
+        self.status_label.setText(text)
+        self.status_label.setToolTip(tooltip)
+        self._status_pinned_until = time.monotonic() + max(0.0, pin_s)
+
     # ---------- 刷新 ----------
     def refresh(self):
-        self._refresh_health()
+        self._refresh_health(update_status=True)
         self._refresh_plugins()
         self._refresh_profiles()
 
-    def _refresh_health(self):
+    def _on_timer_refresh(self):
+        update_status = (
+            time.monotonic() >= self._status_pinned_until
+            and self.tabs.currentWidget() is self.health_table
+        )
+        self._refresh_health(update_status=update_status)
+
+    def _refresh_health(self, update_status: bool = True):
         snapshot = self.registry.snapshot() if self.registry is not None else {}
-        self.health_table.setRowCount(0)
+        selected = set(self._selected_names())
+        items = sorted(snapshot.items())
+        new_keys = [name for name, _ in items]
+        existing_keys = [
+            (self.health_table.item(r, 0).data(Qt.UserRole) or self.health_table.item(r, 0).text())
+            if self.health_table.item(r, 0) is not None
+            else ""
+            for r in range(self.health_table.rowCount())
+        ]
+        in_place = existing_keys == new_keys
+        if not in_place:
+            self.health_table.setRowCount(len(items))
         now = time.time()
-        for name, state in sorted(snapshot.items()):
-            row = self.health_table.rowCount()
-            self.health_table.insertRow(row)
+        default_fg = QColor("#d8dce2")
+        for row, (name, state) in enumerate(items):
             retry_in = max(0.0, float(state.get("next_retry_ts", 0.0)) - now)
             extra = state.get("extra") or {}
             buffered = int(extra.get("buffered_records", 0) or 0)
@@ -163,20 +226,39 @@ class ConnectorHealthDialog(QDialog):
             )
             color = QColor(STATUS_COLORS.get(state.get("status", ""), "#d8dce2"))
             for col, text in enumerate(values):
-                item = QTableWidgetItem(str(text))
+                item = self.health_table.item(row, col)
+                if item is None:
+                    item = QTableWidgetItem(str(text))
+                    self.health_table.setItem(row, col, item)
+                else:
+                    item.setText(str(text))
                 item.setData(Qt.UserRole, name)
                 if col in (0, 2):
                     item.setForeground(color)
                 elif (col == 5 and dropped > 0) or (col == 7 and skew_warn):
                     item.setForeground(QColor("#E00000"))
-                self.health_table.setItem(row, col, item)
-        if not snapshot:
-            self.status_label.setText(i18n.tr("connector_health.empty"))
-        else:
-            bad = sum(1 for s in snapshot.values()
-                      if s.get("status") in ("error", "degraded"))
-            self.status_label.setText(
-                i18n.tr("connector_health.summary").format(n=len(snapshot), bad=bad))
+                else:
+                    item.setForeground(default_fg)
+        if not in_place and selected:
+            sel_model = self.health_table.selectionModel()
+            if sel_model is not None:
+                model = self.health_table.model()
+                sel_model.clearSelection()
+                for row, (name, _) in enumerate(items):
+                    if name in selected:
+                        sel_model.select(
+                            model.index(row, 0),
+                            QItemSelectionModel.Select | QItemSelectionModel.Rows,
+                        )
+        if update_status:
+            self.status_label.setToolTip("")
+            if not snapshot:
+                self.status_label.setText(i18n.tr("connector_health.empty"))
+            else:
+                bad = sum(1 for s in snapshot.values()
+                          if s.get("status") in ("error", "degraded"))
+                self.status_label.setText(
+                    i18n.tr("connector_health.summary").format(n=len(snapshot), bad=bad))
 
     def _refresh_plugins(self):
         try:
@@ -224,13 +306,19 @@ class ConnectorHealthDialog(QDialog):
             )
             if not errs:
                 ok_count += 1
-            check_text = "✓ 通过" if not errs else "; ".join(errs)
+            check_text = i18n.tr("connector_health.check_pass") if not errs else "; ".join(errs)
+            secret_text = (
+                i18n.tr("connector_health.secret_refs_count").format(n=len(prof.secret_refs))
+                if prof.secret_refs
+                else i18n.tr("connector_health.secret_refs_none")
+            )
             values = (
                 prof.name,
                 prof.plugin,
-                "启用" if prof.enabled else "停用",
+                i18n.tr("connector_health.status_enabled") if prof.enabled
+                else i18n.tr("connector_health.status_disabled"),
                 prof.mapping_id or "—",
-                f"{len(prof.secret_refs)} 项" if prof.secret_refs else "无",
+                secret_text,
                 check_text,
             )
             for col, text in enumerate(values):
@@ -254,27 +342,29 @@ class ConnectorHealthDialog(QDialog):
     def _on_reconnect(self):
         names = self._selected_names()
         if not names:
-            self.status_label.setText(i18n.tr("connector_health.select_hint"))
+            self._set_action_status(i18n.tr("connector_health.select_hint"))
             return
         if self.runner is None:
-            self.status_label.setText(i18n.tr("connector_health.no_runner"))
+            self._set_action_status(i18n.tr("connector_health.no_runner"))
             return
         done = sum(1 for name in names if self.runner.reconnect(str(name)))
-        self.refresh()
-        self.status_label.setText(i18n.tr("connector_health.reconnected").format(n=done))
+        self._refresh_health(update_status=False)
+        self._set_action_status(i18n.tr("connector_health.reconnected").format(n=done))
 
     def _on_validate_profiles(self):
         total, ok_count = self._refresh_profiles()
         self.tabs.setCurrentWidget(self.profile_table)
         if total == 0:
-            self.status_label.setText(i18n.tr("connector_health.profiles_empty"))
+            self._set_action_status(i18n.tr("connector_health.profiles_empty"))
         else:
-            self.status_label.setText(
+            self._set_action_status(
                 i18n.tr("connector_health.profiles_summary").format(n=total, ok=ok_count)
             )
 
     def _on_discover_endpoints(self):
         from connectors.registry import discover
+        from ui.worker import run_in_worker
+
         selected_plugin = ""
         rows = self.plugin_table.selectionModel().selectedRows()
         if rows:
@@ -282,28 +372,41 @@ class ConnectorHealthDialog(QDialog):
             if item is not None:
                 selected_plugin = str(item.data(Qt.UserRole) or item.text())
         infos = discover()
-        found = []
-        targets = [infos[selected_plugin]] if selected_plugin in infos else list(infos.values())
-        for info in targets:
-            fn = getattr(info.create, "discover_endpoints", None)
-            if callable(fn):
-                try:
-                    found.extend(fn(timeout_s=1.0) or [])
-                except Exception:
-                    continue
-        if not found:
-            self.status_label.setText(i18n.tr("connector_health.discover_none"))
-        else:
-            self.status_label.setText(
-                i18n.tr("connector_health.discover_found").format(n=len(found))
+        info_list = [infos[selected_plugin]] if selected_plugin in infos else list(infos.values())
+        targets = [
+            (info.name, getattr(info.create, "discover_endpoints", None))
+            for info in info_list
+            if callable(getattr(info.create, "discover_endpoints", None))
+        ]
+        self._set_action_status(i18n.tr("connector_health.discovering"), pin_s=30.0)
+        if self._discover_btn is not None:
+            self._discover_btn.setEnabled(False)
+        try:
+            found = run_in_worker(self, _scan_endpoints, targets)
+        except Exception as exc:
+            self._set_action_status(
+                i18n.tr("connector_health.discover_failed").format(err=sanitize_error_text(exc))
             )
+            return
+        finally:
+            if self._discover_btn is not None:
+                self._discover_btn.setEnabled(True)
+
+        self._last_discovered_endpoints = list(found)
+        if not found:
+            self._set_action_status(i18n.tr("connector_health.discover_none"))
+            return
+        labels = [str(ep.get("endpoint") or ep) for ep in found]
+        preview = ", ".join(labels[:3]) + ("…" if len(labels) > 3 else "")
+        summary = i18n.tr("connector_health.discover_found").format(n=len(found))
+        self._set_action_status(f"{summary}: {preview}", tooltip="\n".join(labels))
 
     def _on_export_template(self):
         from connectors.profiles import export_profiles_template, load_profiles
 
         profiles = load_profiles()
         if not profiles:
-            self.status_label.setText(i18n.tr("connector_health.profiles_empty"))
+            self._set_action_status(i18n.tr("connector_health.profiles_empty"))
             return
         path, _ = QFileDialog.getSaveFileName(
             self, i18n.tr("connector_health.export_template"),
@@ -311,5 +414,11 @@ class ConnectorHealthDialog(QDialog):
         )
         if not path:
             return
-        export_profiles_template(profiles, path)
-        self.status_label.setText(i18n.tr("connector_health.template_exported"))
+        try:
+            export_profiles_template(profiles, path)
+        except Exception as exc:
+            self._set_action_status(
+                i18n.tr("connector_health.export_failed").format(err=sanitize_error_text(exc))
+            )
+            return
+        self._set_action_status(i18n.tr("connector_health.template_exported"))

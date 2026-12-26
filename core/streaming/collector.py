@@ -9,8 +9,8 @@ import threading
 import time
 import logging
 
-from connectors.contract import ResourceLimits
-from connectors.sanitize import sanitize_error_text
+from core.sanitize import sanitize_error_text
+from core.streaming.limits import ResourceLimits
 from core.devices.driver import DeviceDriver
 from core.storage.timeseries import StreamingStatus, TimeseriesStore
 from core.streaming.bus import StreamBus

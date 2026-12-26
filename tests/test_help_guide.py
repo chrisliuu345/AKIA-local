@@ -50,7 +50,12 @@ def test_guide_documents_realtime_tooling():
 
 
 def test_build_scripts_package_help_dir():
-    src = (ROOT / "build_pyinstaller.py").read_text(encoding="utf-8")
+    import pytest
+
+    build_path = ROOT / "build_pyinstaller.py"
+    if not build_path.exists():
+        pytest.skip("本地构建脚本未纳入远端公开仓库")
+    src = build_path.read_text(encoding="utf-8")
     assert '("config/help", "config/help")' in src
 
 
@@ -58,13 +63,17 @@ def test_version_numbers_correspond():
     """版本号对应: 安装器/帮助页跟随即 config.settings.APP_VERSION（单一事实源）"""
     from config.settings import APP_VERSION
 
-    build = (ROOT / "build_pyinstaller.py").read_text(encoding="utf-8")
-    assert "from config.settings import APP_VERSION" in build, \
-        "构建脚本应从 config.settings 导入版本号"
-    assert 'APP_VERSION = "' not in build, "构建脚本不应硬编码版本号"
+    build_path = ROOT / "build_pyinstaller.py"
+    if build_path.exists():
+        build = build_path.read_text(encoding="utf-8")
+        assert "from config.settings import APP_VERSION" in build, \
+            "构建脚本应从 config.settings 导入版本号"
+        assert 'APP_VERSION = "' not in build, "构建脚本不应硬编码版本号"
 
-    iss = (ROOT / "packaging" / "AKIA-installer.iss").read_text(encoding="utf-8")
-    assert f'MyAppVersion "{APP_VERSION}"' in iss
+    iss_path = ROOT / "packaging" / "AKIA-installer.iss"
+    if iss_path.exists():
+        iss = iss_path.read_text(encoding="utf-8")
+        assert f'MyAppVersion "{APP_VERSION}"' in iss
 
     guide = GUIDE.read_text(encoding="utf-8")
     assert f"v{APP_VERSION}" in guide, "帮助页版本标签与应用版本不一致"

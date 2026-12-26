@@ -15,11 +15,11 @@ VSVersionInfo(
       StringTable(
         u'080404b0',
         [
-          StringStruct(u'CompanyName', u'AKIA contributors'),
+          StringStruct(u'CompanyName', u'AKIA Authors (chrisliuu345)'),
           StringStruct(u'FileDescription', u'AKIA · Open-source Personal IE & Quality Analysis'),
           StringStruct(u'FileVersion', u'4.9.0'),
           StringStruct(u'InternalName', u'AKIA'),
-          StringStruct(u'LegalCopyright', u'Apache License 2.0 · Copyright © 2026 AKIA contributors'),
+          StringStruct(u'LegalCopyright', u'AGPL-3.0-or-later OR Commercial · Copyright © 2026 AKIA Authors (chrisliuu345)'),
           StringStruct(u'OriginalFilename', u'AKIA.exe'),
           StringStruct(u'ProductName', u'AKIA'),
           StringStruct(u'ProductVersion', u'4.9.0')

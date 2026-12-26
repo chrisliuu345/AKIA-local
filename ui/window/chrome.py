@@ -400,7 +400,7 @@ class ChromeMixin:
             f"<h2>{APP_NAME} v{APP_VERSION}</h2>"
             f"<p>{APP_FULL_NAME}</p>"
             f"<p>开源个人工业工程与质量分析工具</p>"
-            f"<p>本地优先 · 可选 AI 助手 · 插件扩展 · Apache License 2.0</p>"
+            f"<p>本地优先 · 可选 AI 助手 · 插件扩展 · GNU AGPL v3 / 商业授权</p>"
             f"<br><p style='color:#888'>技术栈: Python 3.14 · PySide6 · pandas · scipy · scikit-learn · SHAP</p>"
         )
         msg_box.setStandardButtons(QMessageBox.Ok)

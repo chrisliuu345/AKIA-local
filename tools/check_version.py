@@ -55,7 +55,10 @@ def check_version_info(version: str, problems: list) -> None:
 
 
 def check_build_script(problems: list) -> None:
-    text = (ROOT / "build_pyinstaller.py").read_text(encoding="utf-8")
+    path = ROOT / "build_pyinstaller.py"
+    if not path.exists():
+        return
+    text = path.read_text(encoding="utf-8")
     if re.search(r'^APP_VERSION\s*=\s*"', text, re.MULTILINE):
         problems.append("build_pyinstaller.py: 不应硬编码 APP_VERSION（应从 config.settings 导入）")
     if "from config.settings import APP_VERSION" not in text:
@@ -63,10 +66,9 @@ def check_build_script(problems: list) -> None:
 
 
 def check_installer(version: str, problems: list) -> None:
-    """Inno Setup 安装器版本（Windows 打包，手动构建也需要同步）"""
+    """Inno Setup 安装器版本（Windows 打包，仅本地存在时校验）"""
     path = ROOT / "packaging" / "AKIA-installer.iss"
     if not path.exists():
-        problems.append("packaging/AKIA-installer.iss: 文件不存在")
         return
     found = re.search(r'#define\s+MyAppVersion\s+"([^"]+)"',
                       path.read_text(encoding="utf-8"))

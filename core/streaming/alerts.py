@@ -233,7 +233,7 @@ def make_webhook_handler(url: str, timeout: float = 5.0, max_response_bytes: int
     safe_url = _validate_webhook_url(url)
 
     def notify(e: AlertEvent):
-        from connectors.sanitize import urlopen_no_redirect
+        from core.sanitize import urlopen_no_redirect
 
         payload = json.dumps({
             "event": "akia-alert", "device": e.device, "channel": e.channel,

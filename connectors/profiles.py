@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from connectors.contract import ResourceLimits
-from connectors.sanitize import strip_secrets_from_config
+from core.sanitize import sanitize_error_text, strip_secrets_from_config
+from core.streaming.limits import ResourceLimits
+
+logger = logging.getLogger(__name__)
 
 PROFILE_SCHEMA_VERSION = "1"
 
@@ -48,7 +51,8 @@ class ConnectionProfile:
     def to_runtime_spec(self) -> dict:
         """转换为 connectors.registry.create_drivers 兼容规格字典。"""
         cfg = dict(self.config)
-        cfg.setdefault("name", self.name)
+        # 强制单一事实源：运行时 config["name"] 必须与 profile.name 一致
+        cfg["name"] = self.name
         if self.secret_refs:
             cfg["secret_refs"] = dict(self.secret_refs)
         return {
@@ -85,12 +89,14 @@ class ConnectionProfile:
     def from_dict(cls, data: dict) -> ConnectionProfile:
         if not isinstance(data, dict):
             raise ValueError("ConnectionProfile 数据必须为字典")
+        raw_cfg = data.get("config")
+        cfg = dict(raw_cfg) if isinstance(raw_cfg, dict) else {}
         return cls(
             profile_id=str(data.get("profile_id") or ""),
             plugin=str(data.get("plugin") or data.get("type") or ""),
-            name=str(data.get("name") or ""),
+            name=str(data.get("name") or cfg.get("name") or ""),
             enabled=bool(data.get("enabled", True)),
-            config=dict(data.get("config") or {}),
+            config=cfg,
             secret_refs=dict(data.get("secret_refs") or {}),
             mapping_id=str(data.get("mapping_id") or ""),
             resource_limits=ResourceLimits.from_dict(data.get("resource_limits")),
@@ -134,19 +140,27 @@ def store_profile_secret(profile: ConnectionProfile, field_name: str,
 
 
 def load_profiles() -> list[ConnectionProfile]:
-    """从 user_config.json 读取连接配置档案（向后兼容旧 `connectors` 写法）。"""
+    """从 user_config.json 读取连接配置档案。
+
+    仅当 ``connector_profiles`` 缺失（``None``）时回退兼容旧 ``connectors`` 配置；
+    显式保存空列表 ``[]`` 表示清空档案，不得复活旧连接器。
+    """
     from config.settings import get_setting
 
     raw_profiles = get_setting("connector_profiles", None)
-    if isinstance(raw_profiles, list) and raw_profiles:
+    if isinstance(raw_profiles, list):
         out: list[ConnectionProfile] = []
         for item in raw_profiles:
-            if isinstance(item, dict):
+            if not isinstance(item, dict):
+                continue
+            try:
                 prof = ConnectionProfile.from_dict(item)
                 if prof.plugin:
                     out.append(prof)
+            except Exception as exc:
+                logger.warning("忽略损坏的连接档案: %s", sanitize_error_text(exc))
         return out
-    # 回退兼容旧版 connectors 配置
+    # 仅在未迁移（raw_profiles is None）时回退兼容旧版 connectors 配置
     legacy = get_setting("connectors", []) or []
     if isinstance(legacy, dict):
         legacy = list(legacy.values())
@@ -156,8 +170,12 @@ def load_profiles() -> list[ConnectionProfile]:
             result.append(ConnectionProfile(plugin=item.strip(), name=item.strip()))
         elif isinstance(item, dict):
             plugin = str(item.get("plugin") or item.get("type") or "").strip()
-            if plugin:
+            if not plugin:
+                continue
+            try:
                 result.append(ConnectionProfile.from_dict(item))
+            except Exception as exc:
+                logger.warning("忽略损坏的旧版连接器配置: %s", sanitize_error_text(exc))
     return result
 
 

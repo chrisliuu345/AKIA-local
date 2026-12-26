@@ -347,7 +347,7 @@ def _encrypt_secret_value(key: str, value: str) -> str:
 
 def _protect_nested_secrets(obj, path: str = ""):
     """递归保护 connectors 等嵌套结构中的敏感凭据，禁止明文落盘或 URL 携带密码。"""
-    from connectors.sanitize import is_nested_secret_key, url_has_embedded_credentials
+    from core.sanitize import is_nested_secret_key, url_has_embedded_credentials
 
     if isinstance(obj, str):
         if url_has_embedded_credentials(obj):

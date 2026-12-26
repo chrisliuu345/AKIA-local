@@ -323,3 +323,23 @@ def test_oee_live_and_timeseries_rollup_filter_bad_stale(tmp_path):
         assert pts[0].avg == pytest.approx(15.0)
     finally:
         store.close()
+
+
+def test_offline_buffer_byte_limit_eviction(tmp_path):
+    buf = OfflineBuffer(tmp_path / "bytes.db", max_records=10_000, max_bytes=4096)
+    try:
+        now = time.time()
+        batch = [Sample("dev-b", f"CH{i}", float(i), now + i, unit="mm", seq=i) for i in range(60)]
+        meta_by_ch = {
+            f"CH{i}": {"characteristic_id": f"qc-{i:03d}-" + ("x" * 60), "lot_id": "LOT-BYTE"}
+            for i in range(60)
+        }
+        buf.enqueue(batch, meta_by_ch=meta_by_ch)
+        st = buf.stats("dev-b")
+        assert st["estimated_bytes"] <= 4096
+        assert st["dropped_records"] > 0
+        assert st["buffered_records"] < 60
+        _, kept = buf.peek_batch(limit=100, device="dev-b")
+        assert kept and kept[-1].seq == 59
+    finally:
+        buf.close()

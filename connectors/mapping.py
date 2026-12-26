@@ -1,12 +1,30 @@
 """实时采集数据映射模板（通道 → 质量特性 / 批次 / 班次 / 缩放与单位换算，无 Qt）。"""
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import asdict, dataclass, field
 
 from core.devices.driver import Sample
+from core.sanitize import sanitize_error_text
+
+logger = logging.getLogger(__name__)
 
 MAPPING_SCHEMA_VERSION = "1"
+
+
+def _parse_finite_float(value, field_name: str, *, allow_none: bool = False) -> float | None:
+    if value is None and allow_none:
+        return None
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} 必须为有限数字（不得为 bool）")
+    try:
+        num = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field_name} 必须为有限数字: {value!r}") from exc
+    if not math.isfinite(num):
+        raise ValueError(f"{field_name} 必须为有限数字: {value!r}")
+    return num
 
 
 @dataclass
@@ -25,9 +43,19 @@ class ChannelRule:
     min_valid: float | None = None    # 物理量程下限（越界标 uncertain，不改写原始值）
     max_valid: float | None = None    # 物理量程上限
 
+    def __post_init__(self) -> None:
+        self.device = str(self.device or "*")
+        self.channel = str(self.channel or "")
+        self.scale = float(_parse_finite_float(self.scale, "scale"))
+        self.offset = float(_parse_finite_float(self.offset, "offset"))
+        self.min_valid = _parse_finite_float(self.min_valid, "min_valid", allow_none=True)
+        self.max_valid = _parse_finite_float(self.max_valid, "max_valid", allow_none=True)
+        if self.min_valid is not None and self.max_valid is not None and self.min_valid > self.max_valid:
+            raise ValueError(f"min_valid ({self.min_valid}) 不得大于 max_valid ({self.max_valid})")
+
     def matches(self, device: str, channel: str) -> bool:
-        dev_ok = self.device in ("", "*", device)
-        ch_ok = self.channel in ("", "*", channel)
+        dev_ok = self.device == "*" or self.device == device
+        ch_ok = bool(self.channel) and (self.channel == "*" or self.channel == channel)
         return dev_ok and ch_ok
 
     def to_dict(self) -> dict:
@@ -37,20 +65,18 @@ class ChannelRule:
     def from_dict(cls, data: dict) -> ChannelRule:
         if not isinstance(data, dict):
             raise ValueError("ChannelRule 必须为字典")
-        min_v = data.get("min_valid")
-        max_v = data.get("max_valid")
         return cls(
             device=str(data.get("device") or "*"),
             channel=str(data.get("channel") or ""),
             characteristic_id=str(data.get("characteristic_id") or ""),
             lot_id=str(data.get("lot_id") or ""),
             shift=str(data.get("shift") or ""),
-            scale=float(data.get("scale", 1.0)),
-            offset=float(data.get("offset", 0.0)),
+            scale=float(_parse_finite_float(data.get("scale", 1.0), "scale")),
+            offset=float(_parse_finite_float(data.get("offset", 0.0), "offset")),
             source_unit=str(data.get("source_unit") or ""),
             target_unit=str(data.get("target_unit") or ""),
-            min_valid=None if min_v is None else float(min_v),
-            max_valid=None if max_v is None else float(max_v),
+            min_valid=_parse_finite_float(data.get("min_valid"), "min_valid", allow_none=True),
+            max_valid=_parse_finite_float(data.get("max_valid"), "max_valid", allow_none=True),
         )
 
 
@@ -66,13 +92,13 @@ class ChannelMappingTemplate:
     schema_version: str = MAPPING_SCHEMA_VERSION
 
     def match_rule(self, device: str, channel: str) -> ChannelRule | None:
-        # 精确匹配优先于通配符匹配
+        # 精确设备+通道(3) > 精确设备+通配(2) > 通配+精确通道(1) > 双通配(0)
         best: ChannelRule | None = None
         best_score = -1
         for rule in self.rules:
             if not rule.matches(device, channel):
                 continue
-            score = (2 if rule.device == device else 0) + (2 if rule.channel == channel else 0)
+            score = (2 if rule.device == device else 0) + (1 if rule.channel == channel else 0)
             if score > best_score:
                 best = rule
                 best_score = score
@@ -94,13 +120,16 @@ class ChannelMappingTemplate:
         suspect_reason = ""
         if not math.isfinite(scaled):
             scaled = sample.value
-            quality = "uncertain"
+            if quality == "good":
+                quality = "uncertain"
             suspect_reason = "缩放换算溢出非有限值，已回退原值并标为 uncertain"
         elif rule.min_valid is not None and scaled < rule.min_valid:
-            quality = "uncertain"
+            if quality == "good":
+                quality = "uncertain"
             suspect_reason = f"测点 {scaled:g} 低于量程下限 {rule.min_valid:g}"
         elif rule.max_valid is not None and scaled > rule.max_valid:
-            quality = "uncertain"
+            if quality == "good":
+                quality = "uncertain"
             suspect_reason = f"测点 {scaled:g} 高于量程上限 {rule.max_valid:g}"
         mapped = Sample(
             device=sample.device,
@@ -159,8 +188,11 @@ def load_mapping_templates() -> dict[str, ChannelMappingTemplate]:
         items = list(raw) if isinstance(raw, list) else []
     for item in items:
         if isinstance(item, dict):
-            tpl = ChannelMappingTemplate.from_dict(item)
-            out[tpl.mapping_id] = tpl
+            try:
+                tpl = ChannelMappingTemplate.from_dict(item)
+                out[tpl.mapping_id] = tpl
+            except Exception as exc:
+                logger.warning("忽略损坏的通道映射模板: %s", sanitize_error_text(exc))
     return out
 
 

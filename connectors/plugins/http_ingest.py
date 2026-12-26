@@ -454,7 +454,7 @@ class Connector(ConnectorBase):
             header_name = str(self.config.get("auth_header") or "Authorization").strip()
             prefix = str(self.config.get("auth_prefix", "Bearer ")).strip()
             headers[header_name] = f"{prefix} {token}".strip() if prefix else token
-        from connectors.sanitize import urlopen_no_redirect
+        from core.sanitize import urlopen_no_redirect
 
         req = urllib.request.Request(url, headers=headers, method="GET")
         try:
