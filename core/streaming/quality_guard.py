@@ -26,9 +26,14 @@ class QualityGuardResult:
 class _ChannelState:
     def __init__(self, dedup_window: int):
         self.last_ts: float | None = None
+        self.last_seq: int | None = None
         self.seen_keys: deque[tuple] = deque(maxlen=dedup_window)
         self.seen_set: set[tuple] = set()
         self.dedup_window = dedup_window
+
+    def reset_dedup(self) -> None:
+        self.seen_keys.clear()
+        self.seen_set.clear()
 
     def is_duplicate(self, key: tuple) -> bool:
         if key in self.seen_set:
@@ -87,6 +92,8 @@ class StreamQualityGuard:
         if not samples:
             return res
         host_now = float(self._now())
+        max_future_ts = host_now + self.clock_skew_suspect_s
+        batch_occ: dict[tuple[str, str, int, int], int] = {}
         with self._lock:
             for s in samples:
                 if not (math.isfinite(s.value) and math.isfinite(s.ts)):
@@ -102,19 +109,29 @@ class StreamQualityGuard:
                 else:
                     self._channels.move_to_end(ch_key)
 
-                # 1. 重复样本检测
-                dedup_key = (
-                    ("seq", s.seq)
-                    if s.seq is not None
-                    else ("tv", round(s.ts, 6), round(s.value, 9))
-                )
+                # 1. 重复样本检测（优先 seq 并兼容重启回绕；其次 source_ts；无两者时带批内序号防误杀稳态读数）
+                if s.seq is not None:
+                    if ch_state.last_seq is not None and ch_state.last_seq > 10 and s.seq <= 1:
+                        ch_state.reset_dedup()
+                    ch_state.last_seq = int(s.seq)
+                    dedup_key = ("seq", int(s.seq))
+                elif s.source_ts is not None and math.isfinite(s.source_ts):
+                    dedup_key = ("stv", round(float(s.source_ts), 6), round(s.value, 9))
+                else:
+                    ts_k = round(s.ts, 6)
+                    val_k = round(s.value, 9)
+                    occ_key = (s.device, s.channel, ts_k, val_k)
+                    occ = batch_occ.get(occ_key, 0)
+                    batch_occ[occ_key] = occ + 1
+                    dedup_key = ("tv", ts_k, val_k, occ)
                 if ch_state.is_duplicate(dedup_key):
                     res.duplicate_count += 1
                     dstat["duplicates"] += 1
                     continue
 
                 quality = s.quality
-                # 2. 乱序与迟到窗口检测
+                # 2. 乱序与迟到窗口检测（钳位未来时间戳防止单点脏时间永久投毒 last_ts）
+                capped_ts = min(float(s.ts), max_future_ts)
                 if ch_state.last_ts is not None and s.ts < ch_state.last_ts:
                     res.out_of_order_count += 1
                     dstat["out_of_order"] += 1
@@ -122,9 +139,10 @@ class StreamQualityGuard:
                     if lag > self.out_of_order_window_s:
                         res.late_count += 1
                         dstat["late"] += 1
-                        quality = "stale"
+                        if quality != "bad":
+                            quality = "stale"
                 else:
-                    ch_state.last_ts = s.ts
+                    ch_state.last_ts = max(ch_state.last_ts or capped_ts, capped_ts)
 
                 # 3. 设备时钟偏差检测（对比设备 source_ts 与宿主机时钟）
                 if s.source_ts is not None and math.isfinite(s.source_ts):

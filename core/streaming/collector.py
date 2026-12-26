@@ -9,8 +9,8 @@ import threading
 import time
 import logging
 
-from connectors.contract import ResourceLimits
-from connectors.sanitize import sanitize_error_text
+from core.sanitize import sanitize_error_text
+from core.streaming.limits import ResourceLimits
 from core.devices.driver import DeviceDriver
 from core.storage.timeseries import StreamingStatus, TimeseriesStore
 from core.streaming.bus import StreamBus
@@ -52,20 +52,34 @@ class IngestRunner:
         self._thread: threading.Thread | None = None
         self._last_maintain = 0.0
         self._rate_dropped: dict[str, int] = {}
+        self._driver_locks_guard = threading.Lock()
+        self._driver_locks: dict[str, threading.Lock] = {}
+        # 下游存储故障退避与上游驱动健康解耦，避免数据库短暂锁表触发驱动重连停采
+        self._store_fail_count: dict[str, int] = {}
+        self._store_backoff_until: dict[str, float] = {}
+
+    def _lock_for(self, name: str) -> threading.Lock:
+        with self._driver_locks_guard:
+            lk = self._driver_locks.get(name)
+            if lk is None:
+                lk = threading.Lock()
+                self._driver_locks[name] = lk
+            return lk
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
         self._stop.clear()
         for d in self.drivers:
+            name = self._driver_name(d)
             try:
                 d.open()
                 if self.health is not None:
-                    self.health.register(self._driver_name(d))
+                    self.health.register(name)
             except Exception as exc:
-                logger.warning("driver open failed: %s (%s)", d.name, sanitize_error_text(exc))
+                logger.warning("driver open failed: %s (%s)", name, sanitize_error_text(exc))
                 if self.health is not None:
-                    self.health.mark_error(self._driver_name(d), "open 失败")
+                    self.health.mark_error(name, "open 失败")
         self._thread = threading.Thread(
             target=self._loop, daemon=True, name="ingest-runner")
         self._thread.start()
@@ -74,63 +88,110 @@ class IngestRunner:
         self._stop.set()
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=3)
+        if self._thread and self._thread.is_alive():
+            logger.warning("ingest-runner thread still alive after stop timeout; skip driver close")
+            return
         for d in self.drivers:
+            name = self._driver_name(d)
             try:
                 d.close()
             except Exception:
-                logger.exception("driver close failed: %s", d.name)
+                logger.exception("driver close failed: %s", name)
             if self.health is not None:
-                self.health.mark_stopped(self._driver_name(d))
+                self.health.mark_stopped(name)
 
     @staticmethod
     def _driver_name(driver) -> str:
         return str(getattr(driver, "name", None) or driver.__class__.__name__)
 
     def reconnect(self, name: str) -> bool:
-        """手动重连（连接器健康页按钮）— 重开驱动并复位退避状态。"""
+        """手动重连（连接器健康页按钮）— 持单驱动锁重开并复位退避与 last_error。"""
         driver = next((d for d in self.drivers if self._driver_name(d) == name), None)
         if driver is None:
             return False
-        if self.health is not None:
-            self.health.reset(name)
-        try:
-            with contextlib.suppress(Exception):
-                driver.close()
-            driver.open()
-        except Exception as e:
+        with self._lock_for(name):
             if self.health is not None:
-                self.health.mark_error(name, f"手动重连失败: {sanitize_error_text(e)}")
-            return False
+                self.health.reset(name)
+            try:
+                with contextlib.suppress(Exception):
+                    driver.close()
+                driver.open()
+            except Exception as e:
+                if self.health is not None:
+                    self.health.mark_error(name, f"手动重连失败: {sanitize_error_text(e)}")
+                return False
         return True
 
     def is_running(self) -> bool:
         return bool(self._thread and self._thread.is_alive())
+
+    def _mark_store_failure(self, name: str, err_detail: str) -> None:
+        fails = self._store_fail_count.get(name, 0) + 1
+        self._store_fail_count[name] = fails
+        delay = min(10.0, 0.05 * (2 ** (fails - 1)))
+        self._store_backoff_until[name] = time.time() + delay
+        if self.health is not None:
+            self.health.update_extra(name, store_error=err_detail, store_degraded=True)
+
+    def _clear_store_failure(self, name: str) -> None:
+        if name in self._store_fail_count or name in self._store_backoff_until:
+            self._store_fail_count.pop(name, None)
+            self._store_backoff_until.pop(name, None)
+            if self.health is not None:
+                self.health.update_extra(name, store_error="", store_degraded=False)
+
+    def _deliver_samples(
+        self,
+        driver,
+        name: str,
+        samples: list,
+        *,
+        meta_by_ch: dict[str, dict] | None = None,
+        guard_res=None,
+    ) -> tuple[bool, str]:
+        if not samples:
+            return True, ""
+        try:
+            self.store.insert_samples(samples)
+        except Exception as e:
+            return False, sanitize_error_text(e)
+        # 仅在存储写入成功后才广播/汇报/发测量事件，防止下游重复见点
+        with contextlib.suppress(Exception):
+            self.bus.publish(name, samples)
+        with contextlib.suppress(Exception):
+            self.status.report(samples)
+        self._emit_measurement_events(
+            driver, samples, meta_by_ch=meta_by_ch, guard_res=guard_res)
+        return True, ""
 
     def _loop(self) -> None:
         while not self._stop.is_set():
             started = time.time()
             for d in self.drivers:
                 name = self._driver_name(d)
-                if self.health is not None:
-                    self.health.register(name)
-                    if not self.health.should_poll(name):
-                        continue          # 退避窗口内跳过（v3.8.0-⑦）
-                    if not self._maybe_reconnect(d, name):
-                        continue
-                try:
-                    samples = d.poll()
-                except Exception as e:
-                    detail = sanitize_error_text(e)
-                    logger.warning("driver poll failed: %s (%s)", d.name, detail)
+                with self._lock_for(name):
                     if self.health is not None:
-                        self.health.mark_error(name, "poll 异常")
-                        self.health.update_extra(name, last_error_detail=detail)
-                    continue
+                        self.health.register(name)
+                        if not self.health.should_poll(name):
+                            continue          # 退避窗口内跳过（v3.8.0-⑦）
+                        if not self._maybe_reconnect(d, name):
+                            continue
+                    try:
+                        samples = d.poll()
+                    except Exception as e:
+                        detail = sanitize_error_text(e)
+                        logger.warning("driver poll failed: %s (%s)", name, detail)
+                        if self.health is not None:
+                            self.health.mark_error(name, "poll 异常")
+                            self.health.update_extra(name, last_error_detail=detail)
+                        continue
                 try:
                     clean_samples = [
                         s for s in (samples or [])
                         if isinstance(s.value, (int, float))
+                        and not isinstance(s.value, bool)
                         and isinstance(s.ts, (int, float))
+                        and not isinstance(s.ts, bool)
                         and math.isfinite(s.value) and math.isfinite(s.ts)
                     ]
                     dropped_nonfinite = len(samples or []) - len(clean_samples)
@@ -142,44 +203,67 @@ class IngestRunner:
                         excess = len(clean_samples) - max_batch
                         self._rate_dropped[name] = self._rate_dropped.get(name, 0) + excess
                         clean_samples = clean_samples[:max_batch]
+                    # 先经质量护栏去重/检测，再做映射避免被丢弃的脏点污染元数据
+                    guard_res = None
+                    if self.quality_guard is not None and clean_samples:
+                        guard_res = self.quality_guard.inspect(clean_samples)
+                        clean_samples = guard_res.accepted
                     meta_by_ch: dict[str, dict] = {}
                     mapped_samples = self._apply_mapping(name, clean_samples, meta_by_ch)
-                    guard_res = None
-                    if self.quality_guard is not None and mapped_samples:
-                        guard_res = self.quality_guard.inspect(mapped_samples)
-                        mapped_samples = guard_res.accepted
                 except Exception as e:
                     detail = sanitize_error_text(e)
-                    logger.warning("driver sample pipeline failed: %s (%s)", d.name, detail)
+                    logger.warning("driver sample pipeline failed: %s (%s)", name, detail)
                     if self.health is not None:
                         self.health.mark_error(name, "样本处理异常")
                         self.health.update_extra(name, last_error_detail=detail)
                     continue
-                self._replay_offline_buffer(name)
+
+                now_ts = time.time()
+                store_in_backoff = now_ts < self._store_backoff_until.get(name, 0.0)
+                if store_in_backoff and self.offline_buffer is not None:
+                    if mapped_samples:
+                        with contextlib.suppress(Exception):
+                            self.offline_buffer.enqueue(mapped_samples, meta_by_ch=meta_by_ch)
+                    if self.health is not None:
+                        self._sync_health_extra(name, d)
+                    continue
+
+                replayed_n, replay_ok = self._replay_offline_buffer(d, name)
+                if not replay_ok and self.offline_buffer is not None:
+                    if mapped_samples:
+                        with contextlib.suppress(Exception):
+                            self.offline_buffer.enqueue(mapped_samples, meta_by_ch=meta_by_ch)
+                    if self.health is not None:
+                        self._sync_health_extra(name, d)
+                    continue
+
+                delivered_live = 0
                 if mapped_samples:
-                    try:
-                        self.store.insert_samples(mapped_samples)
-                        self.bus.publish(d.name, mapped_samples)
-                        self.status.report(mapped_samples)
-                        self._emit_measurement_events(
-                            d, mapped_samples, meta_by_ch=meta_by_ch, guard_res=guard_res)
-                    except Exception as e:
-                        detail = sanitize_error_text(e)
-                        logger.warning("driver ingest sink failed: %s (%s)", d.name, detail)
+                    ok, err_detail = self._deliver_samples(
+                        d, name, mapped_samples, meta_by_ch=meta_by_ch, guard_res=guard_res)
+                    if not ok:
+                        logger.warning("driver ingest sink failed: %s (%s)", name, err_detail)
                         if self.offline_buffer is not None:
                             with contextlib.suppress(Exception):
-                                self.offline_buffer.enqueue(mapped_samples)
+                                self.offline_buffer.enqueue(mapped_samples, meta_by_ch=meta_by_ch)
+                            self._mark_store_failure(name, err_detail)
+                            if self.health is not None:
+                                self._sync_health_extra(name, d)
+                            continue
                         if self.health is not None:
-                            self.health.mark_error(name, f"入库异常: {detail}")
+                            self.health.mark_error(name, f"入库异常: {err_detail}")
                             self._sync_health_extra(name, d)
                         continue
+                    delivered_live = len(mapped_samples)
+                    self._clear_store_failure(name)
+
                 if self.health is not None:
-                    self.health.mark_ok(name, len(mapped_samples))
+                    self.health.mark_ok(name, delivered_live + replayed_n)
                     self._sync_health_extra(name, d)
             self._maybe_maintain(started)
             interval = self.poll_interval - (time.time() - started)
             if interval > 0:
-                time.sleep(interval)
+                self._stop.wait(interval)
 
     def _apply_mapping(self, driver_name: str, samples: list,
                        meta_by_ch: dict[str, dict]) -> list:
@@ -200,27 +284,37 @@ class IngestRunner:
                 existing["suspect_reason"] = meta["suspect_reason"]
         return out
 
-    def _replay_offline_buffer(self, device_name: str) -> int:
+    def _replay_offline_buffer(self, driver, device_name: str) -> tuple[int, bool]:
         """恢复后按 batch_size 限速回放断网缓冲样本，两阶段 peek/ack 防丢失。"""
         if self.offline_buffer is None:
-            return 0
+            return 0, True
         try:
-            ids, buffered = self.offline_buffer.peek_batch(
-                limit=self.replay_batch_size, device=device_name)
+            if hasattr(self.offline_buffer, "peek_batch_with_meta"):
+                ids, buffered, meta_by_ch = self.offline_buffer.peek_batch_with_meta(
+                    limit=self.replay_batch_size, device=device_name)
+            else:
+                ids, buffered = self.offline_buffer.peek_batch(
+                    limit=self.replay_batch_size, device=device_name)
+                meta_by_ch = {}
         except Exception:
             logger.exception("offline buffer peek failed: %s", device_name)
-            return 0
+            return 0, True
         if not buffered:
-            return 0
+            return 0, True
+        ok, err_detail = self._deliver_samples(
+            driver, device_name, buffered, meta_by_ch=meta_by_ch)
+        if not ok:
+            self._mark_store_failure(device_name, err_detail)
+            return 0, False
+        self._clear_store_failure(device_name)
         try:
-            self.store.insert_samples(buffered)
-            self.bus.publish(device_name, buffered)
-            self.status.report(buffered)
             self.offline_buffer.ack_batch(ids)
-            return len(buffered)
-        except Exception:
-            # 下游尚未恢复，保留在缓冲中待下一轮重试
-            return 0
+        except Exception as exc:
+            logger.warning(
+                "offline buffer ack failed after delivery: %s (%s)",
+                device_name, sanitize_error_text(exc),
+            )
+        return len(buffered), True
 
     def _sync_health_extra(self, name: str, driver) -> None:
         if self.health is None:

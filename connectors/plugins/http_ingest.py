@@ -12,9 +12,11 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import hmac
+import ipaddress
 import json
 import math
 import secrets
+import socket
 import threading
 import time
 import urllib.request
@@ -28,6 +30,7 @@ from connectors.contract import (
     validate_timeout,
     validate_url,
 )
+from core.devices.driver import SAMPLE_QUALITIES
 
 PLUGIN = {
     "name": "http_ingest",
@@ -42,9 +45,32 @@ _MAX_BODY_BYTES = 65_536
 _MAX_CHANNELS_PER_FRAME = 256
 _MAX_CHANNEL_NAME_LEN = 128
 _WEBHOOK_MAX_CONCURRENT = 16
+_WEBHOOK_MAX_CONCURRENT_LIMIT = 128
+_WEBHOOK_MAX_QUEUE_MIN = 16
+_WEBHOOK_MAX_QUEUE_LIMIT = 100_000
 _WEBHOOK_SOCKET_TIMEOUT_S = 5.0
 _VALID_MODES = ("poll", "webhook")
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def _normalize_quality(raw_quality) -> str:
+    """归一化质量标记；非法值降级为 uncertain，避免静默丢弃有效测量值。"""
+    if raw_quality is None or raw_quality == "":
+        return "good"
+    q = str(raw_quality).strip().lower()
+    return q if q in SAMPLE_QUALITIES else "uncertain"
+
+
+def _is_strict_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_ipv6_host(host: str) -> bool:
+    norm = host.strip().strip("[]")
+    try:
+        return isinstance(ipaddress.ip_address(norm), ipaddress.IPv6Address)
+    except ValueError:
+        return False
 
 
 def _extract_path(obj, path: str):
@@ -77,9 +103,12 @@ class Connector(ConnectorBase):
         self._thread: threading.Thread | None = None
         self._bound_port: int | None = None
         self._lock = threading.Lock()
-        max_q = max(16, int(self.config.get("max_queue_size", 4096)))
+        max_q_raw = self.config.get("max_queue_size", 4096)
+        max_q = int(max_q_raw) if _is_strict_int(max_q_raw) else 4096
+        max_q = min(_WEBHOOK_MAX_QUEUE_LIMIT, max(_WEBHOOK_MAX_QUEUE_MIN, max_q))
         self._queue: deque = deque(maxlen=max_q)
         self._dropped_overflow = 0
+        self._opened = False
         self._connected = False
 
     @property
@@ -109,6 +138,9 @@ class Connector(ConnectorBase):
             channels = config.get("channels")
             if channels is not None and not isinstance(channels, dict):
                 errors.append("channels 必须为 {通道名: JSON键路径} 字典")
+            units = config.get("units")
+            if units is not None and not isinstance(units, dict):
+                errors.append("units 必须为 {通道名: 单位} 字典")
         else:
             bind_host = str(config.get("bind_host") or "127.0.0.1").strip()
             norm_host = bind_host.lower().strip("[]")
@@ -119,10 +151,27 @@ class Connector(ConnectorBase):
                     f"webhook 默认仅允许监听回环地址，非回环绑定 ({bind_host}) 须显式设置 allow_non_loopback=True"
                 )
             port = config.get("bind_port", 0)
-            if port != 0:
+            if isinstance(port, bool):
+                errors.append("bind_port 必须为整数（不得为 bool）")
+            elif str(port).strip() != "0":
                 p_err = validate_port(port, "bind_port")
                 if p_err:
                     errors.append(p_err)
+            if "max_queue_size" in config and config["max_queue_size"] is not None:
+                mq = config["max_queue_size"]
+                if not _is_strict_int(mq) or not (_WEBHOOK_MAX_QUEUE_MIN <= mq <= _WEBHOOK_MAX_QUEUE_LIMIT):
+                    errors.append(
+                        f"max_queue_size 须为 {_WEBHOOK_MAX_QUEUE_MIN}..{_WEBHOOK_MAX_QUEUE_LIMIT} 的整数"
+                    )
+            if "max_concurrent_requests" in config and config["max_concurrent_requests"] is not None:
+                mc = config["max_concurrent_requests"]
+                if not _is_strict_int(mc) or not (1 <= mc <= _WEBHOOK_MAX_CONCURRENT_LIMIT):
+                    errors.append(
+                        f"max_concurrent_requests 须为 1..{_WEBHOOK_MAX_CONCURRENT_LIMIT} 的整数"
+                    )
+            units = config.get("units")
+            if units is not None and not isinstance(units, dict):
+                errors.append("units 必须为 {通道名: 单位} 字典")
             has_auth = bool(
                 config.get("token")
                 or config.get("token_enc")
@@ -142,16 +191,19 @@ class Connector(ConnectorBase):
         errors = self.validate_config(self.config)
         if errors:
             raise ValueError("; ".join(errors))
+        self.close()
         if self._mode == "poll":
+            self._opened = True
             self._connected = True
             return
         self._start_webhook_server()
+        self._opened = True
         self._connected = True
 
     def is_connected(self) -> bool:
         if self._mode == "webhook":
-            return bool(self._connected and self._thread and self._thread.is_alive())
-        return bool(self._connected)
+            return bool(self._opened and self._connected and self._thread and self._thread.is_alive())
+        return bool(self._opened and self._connected)
 
     def diagnostics(self) -> dict:
         data = super().diagnostics()
@@ -196,13 +248,22 @@ class Connector(ConnectorBase):
                         self.send_response(404)
                         self.end_headers()
                         return
+                    raw_cl = self.headers.get("Content-Length")
+                    if raw_cl is None:
+                        self.send_response(400)
+                        self.end_headers()
+                        return
                     try:
-                        content_len = int(self.headers.get("Content-Length") or "0")
+                        content_len = int(raw_cl)
                     except ValueError:
                         self.send_response(400)
                         self.end_headers()
                         return
-                    if content_len <= 0 or content_len > _MAX_BODY_BYTES:
+                    if content_len <= 0:
+                        self.send_response(400)
+                        self.end_headers()
+                        return
+                    if content_len > _MAX_BODY_BYTES:
                         self.send_response(413)
                         self.end_headers()
                         return
@@ -227,7 +288,14 @@ class Connector(ConnectorBase):
                 finally:
                     sem.release()
 
-        server = ThreadingHTTPServer((host, port), _Handler)
+        bind_addr = host.strip("[]")
+        if _is_ipv6_host(bind_addr):
+            class _IPv6Server(ThreadingHTTPServer):
+                address_family = socket.AF_INET6
+
+            server = _IPv6Server((bind_addr, port), _Handler)
+        else:
+            server = ThreadingHTTPServer((bind_addr, port), _Handler)
         self._server = server
         self._bound_port = int(server.server_address[1])
         self._thread = threading.Thread(
@@ -269,27 +337,40 @@ class Connector(ConnectorBase):
                 ch = str(item.get("channel") or item.get("ch") or "").strip()[:_MAX_CHANNEL_NAME_LEN]
                 if not ch or "value" not in item:
                     continue
-                with contextlib.suppress(TypeError, ValueError):
-                    val = float(item["value"])
-                    if not math.isfinite(val):
-                        continue
-                    src_ts = item.get("source_ts", item.get("ts"))
-                    src_f = float(src_ts) if src_ts is not None else None
-                    seq_raw = item.get("seq")
-                    seq = int(seq_raw) if seq_raw is not None else None
-                    unit = str(item.get("unit") or "")[:32]
-                    quality = str(item.get("quality") or "good")
-                    samples.append(
-                        self._sample(
-                            ch,
-                            val,
-                            ts=now,
-                            unit=unit,
-                            quality=quality,
-                            seq=seq,
-                            source_ts=src_f if (src_f is not None and math.isfinite(src_f)) else None,
-                        )
+                raw_val = item["value"]
+                if isinstance(raw_val, bool):
+                    continue
+                try:
+                    val = float(raw_val)
+                except (TypeError, ValueError):
+                    continue
+                if not math.isfinite(val):
+                    continue
+                src_f = None
+                src_ts = item.get("source_ts", item.get("ts"))
+                if src_ts is not None and not isinstance(src_ts, bool):
+                    with contextlib.suppress(TypeError, ValueError):
+                        cand = float(src_ts)
+                        if math.isfinite(cand):
+                            src_f = cand
+                seq = None
+                seq_raw = item.get("seq")
+                if seq_raw is not None and not isinstance(seq_raw, bool):
+                    with contextlib.suppress(TypeError, ValueError):
+                        seq = int(seq_raw)
+                unit = str(item.get("unit") or "")[:32]
+                quality = _normalize_quality(item.get("quality"))
+                samples.append(
+                    self._sample(
+                        ch,
+                        val,
+                        ts=now,
+                        unit=unit,
+                        quality=quality,
+                        seq=seq,
+                        source_ts=src_f,
                     )
+                )
             return samples
 
         if not isinstance(payload, dict):
@@ -298,17 +379,18 @@ class Connector(ConnectorBase):
         src_ts_key = str(self.config.get("source_ts_key") or "ts")
         src_raw = _extract_path(payload, src_ts_key)
         src_f = None
-        if src_raw is not None:
+        if src_raw is not None and not isinstance(src_raw, bool):
             with contextlib.suppress(TypeError, ValueError):
                 cand = float(src_raw)
                 if math.isfinite(cand):
                     src_f = cand
         seq_raw = payload.get("seq")
         seq = None
-        if seq_raw is not None:
+        if seq_raw is not None and not isinstance(seq_raw, bool):
             with contextlib.suppress(TypeError, ValueError):
                 seq = int(seq_raw)
         units = self.config.get("units") or {}
+        frame_quality = _normalize_quality(payload.get("quality"))
         if channels:
             iterable = [(ch, _extract_path(payload, path)) for ch, path in channels.items()]
         else:
@@ -316,6 +398,7 @@ class Connector(ConnectorBase):
                 (k, v) for k, v in payload.items()
                 if k not in ("ts", "source_ts", "seq", "unit", "quality", "device")
                 and isinstance(v, (int, float))
+                and not isinstance(v, bool)
             ]
         for ch, raw_v in iterable[:_MAX_CHANNELS_PER_FRAME]:
             if raw_v is None or isinstance(raw_v, bool):
@@ -334,6 +417,7 @@ class Connector(ConnectorBase):
                         val,
                         ts=now,
                         unit=unit,
+                        quality=frame_quality,
                         seq=seq,
                         source_ts=src_f,
                     )
@@ -360,6 +444,8 @@ class Connector(ConnectorBase):
                 self._queue.clear()
             return out
 
+        if not self._opened:
+            raise ConnectionError("HTTP 轮询连接器未打开或已关闭")
         url = str(self.config.get("url") or "").strip()
         timeout = float(self.config.get("timeout", 3.0))
         headers = {"Accept": "application/json"}
@@ -368,7 +454,7 @@ class Connector(ConnectorBase):
             header_name = str(self.config.get("auth_header") or "Authorization").strip()
             prefix = str(self.config.get("auth_prefix", "Bearer ")).strip()
             headers[header_name] = f"{prefix} {token}".strip() if prefix else token
-        from connectors.sanitize import urlopen_no_redirect
+        from core.sanitize import urlopen_no_redirect
 
         req = urllib.request.Request(url, headers=headers, method="GET")
         try:
@@ -382,21 +468,26 @@ class Connector(ConnectorBase):
             self._connected = False
             raise ConnectionError(f"HTTP 轮询失败: {exc}") from exc
         if len(raw) > _MAX_BODY_BYTES:
+            self._connected = False
             raise ConnectionError("HTTP 响应超过最大字节上限 64KB")
         try:
             payload = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as exc:
+            self._connected = False
             raise ConnectionError(f"HTTP 响应不是合法 JSON: {exc}") from exc
         self._connected = True
         return self._parse_payload(payload)
 
     def close(self) -> None:
+        self._opened = False
         self._connected = False
         if self._server is not None:
-            with contextlib.suppress(Exception):
-                self._server.shutdown()
-                self._server.server_close()
+            server = self._server
             self._server = None
+            with contextlib.suppress(Exception):
+                server.shutdown()
+            with contextlib.suppress(Exception):
+                server.server_close()
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=2)
         self._thread = None

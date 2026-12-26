@@ -91,6 +91,8 @@ class LiveOEEComputer:
             for s in samples:
                 if not (math.isfinite(s.value) and math.isfinite(s.ts)):
                     continue
+                if s.ts < cutoff or getattr(s, "quality", "good") in ("bad", "stale"):
+                    continue
                 key = self._line_for_device(s.device)
                 if key is None:
                     continue

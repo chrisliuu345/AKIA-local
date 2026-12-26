@@ -181,3 +181,165 @@ def test_ingest_runner_offline_buffer_replay_mapping_and_events(tmp_path):
         runner.stop()
         buf.close()
         store.close()
+
+
+def test_offline_replay_preserves_meta_and_store_failure_does_not_reconnect(tmp_path):
+    class _CountingDriver(DeviceDriver):
+        name = "drv-1"
+
+        def __init__(self):
+            self.opens = 0
+            self.closes = 0
+            self._emitted = False
+
+        def open(self) -> None:
+            self.opens += 1
+
+        def close(self) -> None:
+            self.closes += 1
+
+        def poll(self) -> list[Sample]:
+            if self._emitted:
+                return []
+            self._emitted = True
+            return [Sample("drv-1", "D1", 10.0, time.time(), unit="mm", seq=1)]
+
+    class _FailTwiceStore(TimeseriesStore):
+        def __init__(self, path):
+            super().__init__(path)
+            self.failures_left = 2
+
+        def insert_samples(self, samples):
+            if self.failures_left > 0:
+                self.failures_left -= 1
+                raise sqlite3.OperationalError("store temporarily busy")
+            return super().insert_samples(samples)
+
+    store = _FailTwiceStore(tmp_path / "ts2.db")
+    buf = OfflineBuffer(tmp_path / "buf2.db", max_records=100)
+    health = HealthRegistry(base_backoff_s=0.01, max_backoff_s=0.02)
+    tpl = ChannelMappingTemplate(
+        mapping_id="m1",
+        default_lot_id="LOT-REPLAY",
+        default_shift="白班",
+        rules=[ChannelRule(device="drv-1", channel="D1", characteristic_id="qc-r", scale=1.0, target_unit="mm")],
+    )
+    events = []
+    drv = _CountingDriver()
+    runner = IngestRunner(
+        StreamBus(),
+        store,
+        [drv],
+        poll_interval=0.02,
+        health=health,
+        event_sink=events.extend,
+        offline_buffer=buf,
+        mapping_templates={"m1": tpl},
+        driver_mappings={"drv-1": "m1"},
+    )
+    runner.start()
+    try:
+        deadline = time.time() + 4.0
+        while time.time() < deadline and (store.count("drv-1") < 1 or not events):
+            time.sleep(0.03)
+        assert store.count("drv-1") == 1
+        assert buf.stats("drv-1")["buffered_records"] == 0
+        # 补发事件必须携带原始映射 metadata
+        assert any(e.characteristic_id == "qc-r" and e.lot_id == "LOT-REPLAY" for e in events)
+        # 下游 store 失败不应触发上游驱动 close/open 重连
+        assert drv.opens == 1
+        assert drv.closes == 0
+        # 补发样本应计入 health.samples
+        assert health.snapshot()["drv-1"]["samples"] >= 1
+    finally:
+        runner.stop()
+        buf.close()
+        store.close()
+
+
+def test_quality_guard_same_now_batch_future_clamp_and_bad_precedence():
+    fixed_now = 1_700_000_000.0
+    guard = StreamQualityGuard(
+        out_of_order_window_s=10.0,
+        clock_skew_warn_s=5.0,
+        clock_skew_suspect_s=60.0,
+        now_fn=lambda: fixed_now,
+    )
+    # 无 seq 且无 source_ts 时，同一批同 ts 同值的稳态样本不得被误去重
+    same_batch = [
+        Sample("d1", "CH0", 10.0, fixed_now),
+        Sample("d1", "CH0", 10.0, fixed_now),
+        Sample("d1", "CH0", 10.0, fixed_now),
+    ]
+    res1 = guard.inspect(same_batch)
+    assert res1.duplicate_count == 0
+    assert len(res1.accepted) == 3
+
+    # 极端未来时间戳应被钳位到 host_now + clock_skew_suspect_s，不能毒化后续正常样本
+    res2 = guard.inspect([Sample("d2", "CH0", 1.0, fixed_now + 10_000.0, source_ts=fixed_now + 10_000.0)])
+    assert res2.clock_skew_suspect is True
+    assert guard._channels[("d2", "CH0")].last_ts <= fixed_now + 60.0
+    res3 = guard.inspect([Sample("d2", "CH0", 2.0, fixed_now + 55.0)])
+    assert res3.accepted[0].quality == "good"
+    assert res3.late_count == 0
+
+    # quality="bad" 不得被迟到判定降级/覆盖为 "stale"
+    guard.inspect([Sample("d3", "CH0", 1.0, fixed_now + 10.0)])
+    res_bad = guard.inspect([Sample("d3", "CH0", 1.0, fixed_now - 50.0, quality="bad")])
+    assert res_bad.accepted[0].quality == "bad"
+
+
+def test_oee_live_and_timeseries_rollup_filter_bad_stale(tmp_path):
+    from core.plant import Line, PlantConfig, Station
+    from core.streaming.oee_live import LiveOEEComputer
+
+    fixed_now = 1_700_000_000.0
+    bus = StreamBus()
+    plant = PlantConfig(lines=[Line(name="L1", stations=[Station(name="S1", device="d1", channels=["CH0"])])])
+    oee = LiveOEEComputer(bus, plant, window_s=60.0, now_fn=lambda: fixed_now)
+    try:
+        bus.publish("d1", [
+            Sample("d1", "CH0", 10.0, fixed_now - 10.0, quality="good"),
+            Sample("d1", "CH0", 10.0, fixed_now - 120.0, quality="good"),  # 过期回放
+            Sample("d1", "CH0", 10.0, fixed_now - 5.0, quality="bad"),
+            Sample("d1", "CH0", 10.0, fixed_now - 4.0, quality="stale"),
+        ])
+        assert oee.snapshot()["L1"]["samples"] == 1
+    finally:
+        oee.stop()
+
+    store = TimeseriesStore(tmp_path / "rollup.db")
+    try:
+        store.insert_samples([
+            Sample("d1", "CH0", 10.0, 60.0, quality="good"),
+            Sample("d1", "CH0", 20.0, 70.0, quality="good"),
+            Sample("d1", "CH0", 999.0, 80.0, quality="bad"),
+            Sample("d1", "CH0", 888.0, 90.0, quality="stale"),
+        ])
+        store.rollup(bucket_s=60, until_ts=200.0)
+        pts = store.query_rollup("d1", "CH0")
+        assert len(pts) == 1
+        assert pts[0].n == 2
+        assert pts[0].avg == pytest.approx(15.0)
+    finally:
+        store.close()
+
+
+def test_offline_buffer_byte_limit_eviction(tmp_path):
+    buf = OfflineBuffer(tmp_path / "bytes.db", max_records=10_000, max_bytes=4096)
+    try:
+        now = time.time()
+        batch = [Sample("dev-b", f"CH{i}", float(i), now + i, unit="mm", seq=i) for i in range(60)]
+        meta_by_ch = {
+            f"CH{i}": {"characteristic_id": f"qc-{i:03d}-" + ("x" * 60), "lot_id": "LOT-BYTE"}
+            for i in range(60)
+        }
+        buf.enqueue(batch, meta_by_ch=meta_by_ch)
+        st = buf.stats("dev-b")
+        assert st["estimated_bytes"] <= 4096
+        assert st["dropped_records"] > 0
+        assert st["buffered_records"] < 60
+        _, kept = buf.peek_batch(limit=100, device="dev-b")
+        assert kept and kept[-1].seq == 59
+    finally:
+        buf.close()

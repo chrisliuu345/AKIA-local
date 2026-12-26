@@ -54,3 +54,17 @@ tests/output/
 # 发布检查与基准历史（本地生成）
 tools/perf_history.json
 TEMP/release_payload_draft.json
+
+# 本地留存（仅本地开发/打包/硬件调试使用，不上传远端公开仓库）
+/公司仪器测试数据.xlsx
+/AKIA-local/
+/AGENTS.md
+/PYTEST_RULES.md
+.agents/
+.codex/
+.aws/
+/firmware/
+/packaging/
+/build_appimage.sh
+/build_deb_rpm.sh
+/build_pyinstaller.py

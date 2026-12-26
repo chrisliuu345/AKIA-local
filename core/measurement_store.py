@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import threading
 from pathlib import Path
 
 from core.measurement_event import MeasurementEvent
@@ -24,6 +25,7 @@ class MeasurementStore:
 
     def __init__(self, events=None, max_events: int = DEFAULT_MAX_EVENTS):
         self.max_events = int(max_events or 0)
+        self._lock = threading.RLock()
         self.events: list[MeasurementEvent] = []
         self.load_errors: list[str] = []
         self.recovered_truncation = False
@@ -40,15 +42,19 @@ class MeasurementStore:
     def add(self, event) -> MeasurementEvent:
         """按 event_id 幂等写入（重复 ID 覆盖旧值），返回规范化事件。"""
         normalized = self._normalize(event)
-        for index, existing in enumerate(self.events):
-            if existing.event_id == normalized.event_id:
-                self.events[index] = normalized
-                return normalized
-        self.events.append(normalized)
-        self._trim()
-        if callable(self.event_sink):
+        sink = None
+        with self._lock:
+            for index, existing in enumerate(self.events):
+                if existing.event_id == normalized.event_id:
+                    self.events[index] = normalized
+                    return normalized
+            self.events.append(normalized)
+            self._trim()
+            sink = self.event_sink
+        # 锁外回调 sink，避免主线程/监听方回调再次读写 store 时发生死锁
+        if callable(sink):
             with contextlib.suppress(Exception):  # 记账失败不得阻断测量写入
-                self.event_sink(normalized)
+                sink(normalized)
         return normalized
 
     def extend(self, events) -> list[MeasurementEvent]:
@@ -59,32 +65,41 @@ class MeasurementStore:
             self.events = self.events[-self.max_events:]
 
     def clear(self) -> None:
-        self.events = []
+        with self._lock:
+            self.events = []
 
     # ------------------------------------------------------------ 查询
     def __len__(self) -> int:
-        return len(self.events)
+        with self._lock:
+            return len(self.events)
 
     def __iter__(self):
-        return iter(self.events)
+        with self._lock:
+            snapshot = list(self.events)
+        return iter(snapshot)
 
     def get(self, event_id: str) -> MeasurementEvent | None:
         target = str(event_id or "").strip()
-        return next((e for e in self.events if e.event_id == target), None)
+        with self._lock:
+            return next((e for e in self.events if e.event_id == target), None)
 
     def by_ids(self, event_ids) -> list[MeasurementEvent]:
         wanted = [str(item) for item in event_ids or []]
-        index = {event.event_id: event for event in self.events}
+        with self._lock:
+            index = {event.event_id: event for event in self.events}
         return [index[item] for item in wanted if item in index]
 
     def to_dicts(self) -> list[dict]:
-        return [event.to_dict() for event in self.events]
+        with self._lock:
+            return [event.to_dict() for event in self.events]
 
     # ------------------------------------------------------------ 序列化
     def to_jsonl(self) -> str:
+        with self._lock:
+            snapshot = list(self.events)
         return "".join(json.dumps(event.to_dict(), ensure_ascii=False,
                                   separators=(",", ":")) + "\n"
-                       for event in self.events)
+                       for event in snapshot)
 
     def to_bytes(self) -> bytes:
         return self.to_jsonl().encode("utf-8")

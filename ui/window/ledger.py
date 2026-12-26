@@ -162,7 +162,20 @@ class LedgerMixin:
         self.measurement_store = store
 
     def _on_stream_measurements(self, events):
-        """连接器采集旁路：仅在测量采集开启时写入项目事件集合并关联特性。"""
+        """连接器采集旁路：封送回 Qt 主线程写入，避免与 UI 并发读写项目上下文。"""
+        if not getattr(self, "measurement_capture", False):
+            return
+        batch = list(events or ())
+        if not batch:
+            return
+        sig = getattr(self, "stream_measurements_received", None)
+        if sig is not None and callable(getattr(sig, "emit", None)):
+            sig.emit(batch)
+            return
+        self._on_stream_measurements_ui(batch)
+
+    def _on_stream_measurements_ui(self, events):
+        """主线程槽：关联质量特性并写入 MeasurementStore（触发账本与量具监控）。"""
         if not getattr(self, "measurement_capture", False):
             return
         ctx = getattr(self, "project_context", None)

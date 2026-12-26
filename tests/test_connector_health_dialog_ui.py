@@ -79,3 +79,67 @@ def test_connector_health_dialog_shows_v490_diagnostics_and_profiles(tmp_path, m
         assert "通过" not in statuses["bad-rtu"]
     finally:
         dlg.close()
+
+
+def test_connector_health_dialog_timer_preserves_selection_and_nonblocking_discover(tmp_path, monkeypatch):
+    from PySide6.QtCore import QThread
+    from PySide6.QtWidgets import QFileDialog
+
+    import config.settings as settings
+    import connectors.profiles as profiles_mod
+    import connectors.registry as registry_mod
+
+    cfg_path = tmp_path / "user_config.json"
+    monkeypatch.setattr(settings, "_USER_CONFIG_PATH", str(cfg_path))
+    monkeypatch.setattr(settings, "_user_overrides", {})
+    save_profiles([ConnectionProfile(profile_id="p1", plugin="http_ingest", name="edge-1", config={"mode": "poll", "url": "http://127.0.0.1:8080/m"})])
+
+    app = _app()
+    reg = HealthRegistry()
+    reg.mark_ok("edge-1", samples=10)
+    reg.mark_ok("edge-2", samples=20)
+    dlg = ConnectorHealthDialog(registry=reg, runner=None, auto_refresh_ms=0)
+    try:
+        # 定时器原地刷新保留选中行与 pinned 状态提示
+        dlg.health_table.selectRow(0)
+        dlg._set_action_status("custom msg", pin_s=10.0)
+        dlg._on_timer_refresh()
+        assert dlg.health_table.selectionModel().selectedRows()[0].row() == 0
+        assert dlg.status_label.text() == "custom msg"
+
+        # 端点发现在后台线程执行并回显结果
+        seen_off_main = []
+
+        class _FakeConn:
+            @classmethod
+            def discover_endpoints(cls, timeout_s=1.0):
+                _ = timeout_s
+                seen_off_main.append(QThread.currentThread() is not app.thread())
+                return [{"endpoint": "sim://port/1", "description": "demo"}]
+
+        class _FakeInfo:
+            name = "fake_disc"
+            category = "sim"
+            available = True
+            install_hint = ""
+            description = "demo"
+            capabilities = None
+            create = _FakeConn
+
+        monkeypatch.setattr(registry_mod, "discover", lambda refresh=False: {"fake_disc": _FakeInfo()})
+        dlg._on_discover_endpoints()
+        assert seen_off_main == [True]
+        assert "sim://port/1" in dlg.status_label.text()
+        assert len(dlg._last_discovered_endpoints) == 1
+
+        # 导出模板失败时不抛异常并提示错误
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **kw: (str(tmp_path / "out.json"), "JSON (*.json)"))
+
+        def _fail_export(_profs, _path):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(profiles_mod, "export_profiles_template", _fail_export)
+        dlg._on_export_template()
+        assert "disk full" in dlg.status_label.text()
+    finally:
+        dlg.close()

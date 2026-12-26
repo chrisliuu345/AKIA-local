@@ -74,6 +74,8 @@ class MainWindow(
     alert_case_opened = Signal(str, str, str)  # case_id, title, rule_key
     #: 量具漂移通知（采集线程 emit → 主线程槽显示；v4.4.0 B2）
     gauge_drift_alerted = Signal(str, str)     # gauge_id, reasons
+    #: 实时采集测量事件（采集线程 emit → 主线程槽写入项目上下文与 MeasurementStore）
+    stream_measurements_received = Signal(object)
 
     def __init__(self):
         super().__init__()
@@ -116,6 +118,7 @@ class MainWindow(
             case_lookup=self._find_case_by_id,
         )
         self.alert_case_opened.connect(self._on_alert_case_opened_ui)
+        self.stream_measurements_received.connect(self._on_stream_measurements_ui)
         self.gauge_monitor = GaugeMonitor()
         self._last_gauge_outcome: dict = {}
         self.gauge_drift_alerted.connect(self._on_gauge_drift_ui)

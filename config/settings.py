@@ -347,23 +347,44 @@ def _encrypt_secret_value(key: str, value: str) -> str:
 
 def _protect_nested_secrets(obj, path: str = ""):
     """递归保护 connectors 等嵌套结构中的敏感凭据，禁止明文落盘或 URL 携带密码。"""
-    from connectors.sanitize import is_nested_secret_key, url_has_embedded_credentials
+    from core.sanitize import is_nested_secret_key, url_has_embedded_credentials
 
+    if isinstance(obj, str):
+        if url_has_embedded_credentials(obj):
+            raise RuntimeError(
+                f"配置 {path or 'url'} 禁止在 URL 中嵌入明文凭据，请使用 secret_ref 或独立密码字段")
+        return obj
     if isinstance(obj, list):
         return [_protect_nested_secrets(item, f"{path}[{i}]") for i, item in enumerate(obj)]
     if isinstance(obj, dict):
         out = {}
+        newly_encrypted: set[str] = set()
+        # 先加密所有敏感明文键，防止同字典后续遍历的旧 *_enc 覆写新密文
         for k, v in obj.items():
             full_key = f"{path}.{k}" if path else str(k)
+            if not is_nested_secret_key(k):
+                continue
+            if isinstance(v, bool):
+                raise RuntimeError(f"敏感配置 {full_key} 类型非法（不得为 bool）")
+            if isinstance(v, str) and v:
+                enc_key = f"{k}_enc"
+                out[enc_key] = _encrypt_secret_value(full_key, v)
+                newly_encrypted.add(enc_key)
+            elif isinstance(v, (int, float)):
+                enc_key = f"{k}_enc"
+                out[enc_key] = _encrypt_secret_value(full_key, str(v))
+                newly_encrypted.add(enc_key)
+        for k, v in obj.items():
+            full_key = f"{path}.{k}" if path else str(k)
+            if k in newly_encrypted:
+                continue
+            if is_nested_secret_key(k) and (
+                (isinstance(v, str) and v) or isinstance(v, (int, float))
+            ):
+                continue
             if k == "secret_refs" and isinstance(v, dict):
                 out[k] = dict(v)
                 continue
-            if isinstance(v, str) and v and is_nested_secret_key(k):
-                out[f"{k}_enc"] = _encrypt_secret_value(full_key, v)
-                continue
-            if isinstance(v, str) and url_has_embedded_credentials(v):
-                raise RuntimeError(
-                    f"配置 {full_key} 禁止在 URL 中嵌入明文凭据，请使用 secret_ref 或独立密码字段")
             out[k] = _protect_nested_secrets(v, full_key)
         return out
     return obj

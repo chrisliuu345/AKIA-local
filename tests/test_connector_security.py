@@ -154,10 +154,8 @@ def test_stream_bus_recent_zero_returns_empty():
 
 
 def test_mqtt_bounds_and_root_wildcard_rejection():
-    c = MqttConnector({"name": "m1", "broker": "127.0.0.1", "topic": "#"})
-    if c.AVAILABLE:
-        with pytest.raises(ValueError, match="根通配符"):
-            c.open()
+    errs = MqttConnector.validate_config({"name": "m1", "broker": "127.0.0.1", "topic": "#"})
+    assert any("根通配符" in e for e in errs)
 
     c2 = MqttConnector({"name": "m2", "broker": "127.0.0.1", "topic": "a/b", "max_channels": 3})
 
@@ -212,20 +210,16 @@ def test_serial_gage_and_cmm_dmis_buffer_and_path_guards(tmp_path):
 
 
 def test_opcua_and_modbus_config_validation():
-    opc_bad_scheme = OpcUaConnector({"endpoint": "http://127.0.0.1:4840"})
-    if opc_bad_scheme.AVAILABLE:
-        with pytest.raises(ValueError, match="opc.tcp"):
-            opc_bad_scheme.open()
+    errs_scheme = OpcUaConnector.validate_config({"endpoint": "http://127.0.0.1:4840", "node_ids": {"CH0": "ns=2;i=1"}})
+    assert any("opc.tcp" in e for e in errs_scheme)
 
-    opc_cred = OpcUaConnector({"endpoint": "opc.tcp://user:pass@127.0.0.1:4840"})
-    if opc_cred.AVAILABLE:
-        with pytest.raises(ValueError, match="明文密码"):
-            opc_cred.open()
+    errs_cred = OpcUaConnector.validate_config({"endpoint": "opc.tcp://user:pass@127.0.0.1:4840", "node_ids": {"CH0": "ns=2;i=1"}})
+    assert any("凭据" in e or "密码" in e for e in errs_cred)
 
-    mb_bad = ModbusTcpConnector({"host": "127.0.0.1", "port": 70000, "registers": {"CH0": 0}})
-    if mb_bad.AVAILABLE:
-        with pytest.raises(ValueError, match="非法端口"):
-            mb_bad.open()
+    errs_mb = ModbusTcpConnector.validate_config({"host": "127.0.0.1", "port": 70000, "registers": {"CH0": 0}})
+    assert any("port" in e and "1..65535" in e for e in errs_mb)
+    errs_mb_bool = ModbusTcpConnector.validate_config({"host": "127.0.0.1", "port": True, "slave": False, "registers": {"CH0": 0}})
+    assert len(errs_mb_bool) >= 2
 
 
 def test_webhook_rejects_non_http_schemes():
@@ -351,20 +345,43 @@ def test_dashboard_host_origin_fail_closed_and_downtime_validation(tmp_path):
             assert ok_resp.status == 200
             assert json.loads(ok_resp.read().decode("utf-8"))["ok"] is True
 
-        # N3: 反代场景携带 X-Forwarded-For 访问 / 不得自动签发 Cookie
-        proxied = urllib.request.Request(
+        # N3: 反代场景携带 X-Forwarded-For / X-Real-IP 访问 / 不得自动签发 Cookie
+        for hdr_name, hdr_val in (("X-Forwarded-For", "203.0.113.10"), ("X-Real-IP", "203.0.113.11")):
+            proxied = urllib.request.Request(
+                f"{base}/",
+                headers={hdr_name: hdr_val},
+            )
+            with pytest.raises(urllib.error.HTTPError) as perr:
+                urllib.request.urlopen(proxied, timeout=2)
+            assert perr.value.code == 401
+
+        # 无端口 Host 对非默认端口必须拒绝 (403)
+        portless_req = urllib.request.Request(
             f"{base}/",
-            headers={"X-Forwarded-For": "203.0.113.10"},
+            headers={"Host": "127.0.0.1"},
         )
-        with pytest.raises(urllib.error.HTTPError) as perr:
-            urllib.request.urlopen(proxied, timeout=2)
-        assert perr.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as plerr:
+            urllib.request.urlopen(portless_req, timeout=2)
+        assert plerr.value.code == 403
+
+        # 携带 userinfo 的 Origin 必须拒绝 (403)
+        userinfo_origin_req = urllib.request.Request(
+            f"{base}/api/devices",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Origin": f"http://admin:pw@127.0.0.1:{port}",
+            },
+        )
+        with pytest.raises(urllib.error.HTTPError) as uoerr:
+            urllib.request.urlopen(userinfo_origin_req, timeout=2)
+        assert uoerr.value.code == 403
     finally:
         stop_thread(thread)
         store.close()
         os.environ.pop("AKIA_DASHBOARD_TOKEN", None)
 
 
+@pytest.mark.requires_socket
 def test_re_audit_hardening_n1_n2_n4_n5_n6(tmp_path, monkeypatch):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     import threading
@@ -444,4 +461,85 @@ def test_re_audit_hardening_n1_n2_n4_n5_n6(tmp_path, monkeypatch):
         "registers": {"a": {"address": 65535, "dtype": "float32"}, "b": True},
     })
     assert len(bad_rtu) >= 4
+
+
+def test_p0_secret_closure_and_sanitize_edge_cases(tmp_path, monkeypatch):
+    import config.settings as settings
+    import core.secret_store as secret_store
+    from connectors.profiles import ConnectionProfile, store_profile_secret
+    from server.app import dashboard_url
+
+    cfg_path = tmp_path / "user_config.json"
+    monkeypatch.setattr(settings, "_USER_CONFIG_PATH", str(cfg_path))
+    monkeypatch.setattr(settings, "_user_overrides", {})
+    monkeypatch.setattr(secret_store, "encrypt_secret", lambda v: f"ENC({v})")
+    monkeypatch.setattr(secret_store, "decrypt_secret", lambda v: v.removeprefix("ENC(").removesuffix(")"))
+
+    class _SecConn(ConnectorBase):
+        def open(self) -> None:
+            pass
+
+        def poll(self) -> list[Sample]:
+            return []
+
+    # P0-4: resolve_secret 拒绝非 conn_* 键，且合法 secret_ref 为空时不回退旧明文
+    monkeypatch.setattr(settings, "get_secret", lambda k, d="": "SHOULD_NOT_LEAK" if k == "llm_openai_api_key" else "")
+    c_bad_ref = _SecConn("s1", {"secret_refs": {"token": "llm_openai_api_key", "password": "dashboard_port"}})
+    assert c_bad_ref.resolve_secret("token", "") == ""
+    assert c_bad_ref.resolve_secret("password", "") == ""
+    c_empty_ref = _SecConn("s2", {"secret_refs": {"token": "conn_p1_token_secret"}, "token": "stale-plain"})
+    assert c_empty_ref.resolve_secret("token", "") == ""
+
+    # P0-5: 列表元素内 URL 凭据拦截、新明文不被旧 *_enc 覆盖、数值凭据加密、bool 拒绝
+    with pytest.raises(RuntimeError, match="明文凭据"):
+        settings.save_config({
+            "connectors": [{"plugin": "opcua", "config": {"endpoints": ["opc.tcp://u:p@127.0.0.1:4840"]}}]
+        })
+    settings.save_config({
+        "connectors": [{
+            "plugin": "mqtt_sub",
+            "config": {"password": "new-password", "password_enc": "ENC(old-password)"},
+        }]
+    })
+    saved = json.loads(cfg_path.read_text(encoding="utf-8"))["connectors"][0]["config"]
+    assert "password" not in saved
+    assert saved["password_enc"] == "ENC(new-password)"
+
+    settings.save_config({"connectors": [{"plugin": "mqtt_sub", "config": {"password": 123456}}]})
+    saved_num = json.loads(cfg_path.read_text(encoding="utf-8"))["connectors"][0]["config"]
+    assert "password" not in saved_num
+    assert saved_num["password_enc"] == "ENC(123456)"
+
+    with pytest.raises(RuntimeError):
+        settings.save_config({"connectors": [{"plugin": "mqtt_sub", "config": {"password": True}}]})
+
+    # P0-6: store_profile_secret 防止克隆档案覆盖原档案密钥，清空时剔除明文/密文残留
+    orig_ref = "conn_orig_token_secret"
+    cloned = ConnectionProfile(
+        profile_id="cloned",
+        plugin="http_ingest",
+        config={"token": "old-plain", "token_enc": "ENC(old)"},
+        secret_refs={"token": orig_ref},
+    )
+    new_ref = store_profile_secret(cloned, "token", "cloned-secret")
+    assert new_ref is not None and new_ref != orig_ref and new_ref.startswith("conn_cloned_")
+    assert "token" not in cloned.config and "token_enc" not in cloned.config
+    cloned.config["token"] = "residual"
+    cloned.config["token_enc"] = "ENC(residual)"
+    assert store_profile_secret(cloned, "token", "") is None
+    assert "token" not in cloned.config and "token_enc" not in cloned.config
+
+    # sanitize 边界：查询参数 email 不误报；密码含 @ 完整脱敏；前缀键值敏感项脱敏
+    assert not url_has_embedded_credentials("http://example.com?email=a@b.com")
+    assert url_has_embedded_credentials("opc.tcp://admin:p@ss@10.0.0.1:4840")
+    masked = sanitize_error_text(
+        "opc.tcp://admin:p@ssword@10.0.0.1:4840 access_token=tok999 mqtt_password=mpw888"
+    )
+    assert "p@ssword" not in masked
+    assert "tok999" not in masked
+    assert "mpw888" not in masked
+
+    # IPv6 dashboard_url 方括号格式化
+    assert dashboard_url("::1", 8765) == "http://[::1]:8765/"
+    assert dashboard_url("[::1]", 8765) == "http://[::1]:8765/"
 

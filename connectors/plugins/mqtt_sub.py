@@ -73,30 +73,34 @@ class Connector(ConnectorBase):
             raise ImportError("需要安装 paho-mqtt")
         if not hasattr(mqtt, "CallbackAPIVersion"):
             raise RuntimeError("需要 paho-mqtt 2 的 CallbackAPIVersion")
-        broker = str(self.config.get("broker") or "").strip()
-        topic = str(self.config.get("topic") or "").strip()
+        errors = self.validate_config(self.config)
+        if errors:
+            raise ValueError("; ".join(errors))
+        self.close()
+        broker = str(self.config["broker"]).strip()
+        topic = str(self.config["topic"]).strip()
         port = int(self.config.get("port", 1883))
-        if not broker:
-            raise ValueError("MQTT 配置错误: 缺少 broker")
-        if not (1 <= port <= 65535):
-            raise ValueError(f"MQTT 配置错误: 非法端口 {port}")
-        if not topic:
-            raise ValueError("MQTT 配置错误: 缺少 topic")
-        if topic == "#" and not self.config.get("allow_root_wildcard", False):
-            raise ValueError("MQTT 安全策略禁止直接订阅根通配符 '#'（如需启用请显式设置 allow_root_wildcard=True）")
-        self._client = mqtt.Client(
+        client = mqtt.Client(
             mqtt.CallbackAPIVersion.VERSION2, client_id=self.name)
         username = str(self.config.get("username") or "").strip()
         password = self.resolve_secret("password") if hasattr(self, "resolve_secret") else str(self.config.get("password") or "")
         if username:
-            self._client.username_pw_set(username, password or None)
+            client.username_pw_set(username, password or None)
         if self.config.get("use_tls"):
             ca_certs = self.config.get("ca_certs") or None
-            self._client.tls_set(ca_certs=ca_certs)
-        self._client.on_message = self._on_message
-        self._client.connect(broker, port=port, keepalive=30)
-        self._client.loop_start()
-        self._client.subscribe(topic)
+            client.tls_set(ca_certs=ca_certs)
+        client.on_message = self._on_message
+        client.connect(broker, port=port, keepalive=30)
+        client.loop_start()
+        try:
+            client.subscribe(topic)
+        except Exception:
+            with contextlib.suppress(Exception):
+                client.loop_stop()
+            with contextlib.suppress(Exception):
+                client.disconnect()
+            raise
+        self._client = client
 
     def _on_message(self, _client, _userdata, msg):
         raw = getattr(msg, "payload", b"") or b""
@@ -117,10 +121,11 @@ class Connector(ConnectorBase):
                 self._latest["value"] = payload
 
     def poll(self) -> list:
-        if self._client is not None:
-            is_conn = getattr(self._client, "is_connected", None)
-            if callable(is_conn) and not is_conn():
-                raise ConnectionError("MQTT 客户端已断开连接")
+        if self._client is None:
+            raise ConnectionError("MQTT 尚未连接")
+        is_conn = getattr(self._client, "is_connected", None)
+        if callable(is_conn) and not is_conn():
+            raise ConnectionError("MQTT 客户端已断开连接")
         with self._lock:
             latest = dict(self._latest)
         channels = self.config.get("channels", []) or list(latest)
@@ -135,8 +140,13 @@ class Connector(ConnectorBase):
         return samples
 
     def close(self) -> None:
-        if self._client:
-            self._client.loop_stop()
+        client = self._client
+        self._client = None
+        if client is None:
+            return
+        try:
             with contextlib.suppress(Exception):
-                self._client.disconnect()
-            self._client = None
+                client.loop_stop()
+        finally:
+            with contextlib.suppress(Exception):
+                client.disconnect()

@@ -23,10 +23,13 @@ PLUGIN = {"name": "cmm_dmis", "category": "cmm",
           "install_hint": "内置 pyserial 与文件解析支持"}
 
 try:
-    import serial  # pyserial 已在主依赖，此处仅探测可用性
-    AVAILABLE = True
+    import serial  # pyserial 仅 tty 模式需要，file 模式无依赖可用
+    _SERIAL_AVAILABLE = True
 except ImportError:
-    AVAILABLE = False
+    serial = None
+    _SERIAL_AVAILABLE = False
+
+AVAILABLE = True
 
 # DMIS 实测语句示例: MEAS/POL,1, X,12.345,Y,-3.210,Z,0.012
 # 轴值成对出现: 关键字(X/Y/Z) + 分隔符(逗号/空格/冒号) + 合法实数
@@ -63,26 +66,28 @@ class Connector(ConnectorBase):
         return self._file_obj is not None
 
     def open(self) -> None:
-        source = self.config.get("source", "file")
+        errors = self.validate_config(self.config)
+        if errors:
+            raise ValueError("; ".join(errors))
+        self.close()
+        source = str(self.config.get("source") or "file").strip().lower()
         if source == "tty":
-            if not AVAILABLE:
+            if not _SERIAL_AVAILABLE or serial is None:
                 raise ImportError("需要安装 pyserial")
             self._file_obj = serial.Serial(
-                self.config["tty"], baudrate=int(self.config.get("baud", 9600)),
-                timeout=0.5)
+                str(self.config["tty"]).strip(),
+                baudrate=int(self.config.get("baud", 9600)),
+                timeout=0.5,
+            )
+            with contextlib.suppress(OSError, ValueError):
+                self._file_obj.seek(0, 2)
         else:
             raw_path = str(self.config.get("path") or "").strip()
-            if not raw_path:
-                raise ValueError("CMM DMIS 配置错误: 缺少文件路径 path")
             resolved = os.path.realpath(raw_path)
             st = os.stat(resolved)
             if not stat.S_ISREG(st.st_mode):
                 raise ValueError(f"CMM DMIS 仅允许读取常规文件，拒绝特殊节点: {raw_path}")
             self._file_obj = open(resolved, encoding="utf-8", errors="replace")
-        # 串口/管道跳到末尾只读新增输出; 普通文件从头读
-        if source == "tty":
-            with contextlib.suppress(OSError, ValueError):
-                self._file_obj.seek(0, 2)
 
     def poll(self) -> list:
         if not self._file_obj:

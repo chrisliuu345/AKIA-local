@@ -7,10 +7,22 @@
 """
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass
 from urllib.parse import urlparse
 
-from connectors.sanitize import url_has_embedded_credentials
+from core.sanitize import url_has_embedded_credentials
+from core.streaming.limits import ResourceLimits
+
+__all__ = [
+    "CONTRACT_VERSION",
+    "AdapterCapabilities",
+    "ConfigValidationError",
+    "ResourceLimits",
+    "validate_port",
+    "validate_timeout",
+    "validate_url",
+]
 
 CONTRACT_VERSION = "1"
 
@@ -42,56 +54,11 @@ class AdapterCapabilities:
         return data
 
 
-@dataclass(frozen=True)
-class ResourceLimits:
-    """单数据源长时间采集资源上限。"""
-
-    max_samples_per_poll: int = 2000
-    max_queue_size: int = 4096
-    max_line_bytes: int = 65_536
-    poll_interval_s: float = 0.05
-    offline_buffer_max_records: int = 50_000
-    offline_buffer_max_bytes: int = 32 * 1024 * 1024
-
-    def __post_init__(self) -> None:
-        if self.max_samples_per_poll < 1:
-            raise ValueError("max_samples_per_poll 必须 >= 1")
-        if self.max_queue_size < 1:
-            raise ValueError("max_queue_size 必须 >= 1")
-        if self.max_line_bytes < 256:
-            raise ValueError("max_line_bytes 必须 >= 256")
-        if self.poll_interval_s <= 0:
-            raise ValueError("poll_interval_s 必须 > 0")
-        if self.offline_buffer_max_records < 1:
-            raise ValueError("offline_buffer_max_records 必须 >= 1")
-        if self.offline_buffer_max_bytes < 4096:
-            raise ValueError("offline_buffer_max_bytes 必须 >= 4096")
-
-    def as_dict(self) -> dict:
-        return asdict(self)
-
-    @classmethod
-    def from_dict(cls, data: dict | None) -> ResourceLimits:
-        if not isinstance(data, dict):
-            return cls()
-        defaults = cls()
-        return cls(
-            max_samples_per_poll=int(
-                data.get("max_samples_per_poll", defaults.max_samples_per_poll)
-            ),
-            max_queue_size=int(data.get("max_queue_size", defaults.max_queue_size)),
-            max_line_bytes=int(data.get("max_line_bytes", defaults.max_line_bytes)),
-            poll_interval_s=float(data.get("poll_interval_s", defaults.poll_interval_s)),
-            offline_buffer_max_records=int(
-                data.get("offline_buffer_max_records", defaults.offline_buffer_max_records)
-            ),
-            offline_buffer_max_bytes=int(
-                data.get("offline_buffer_max_bytes", defaults.offline_buffer_max_bytes)
-            ),
-        )
-
-
 def validate_port(value, field_name: str = "port") -> str | None:
+    if isinstance(value, bool):
+        return f"{field_name} 必须为整数（不得为 bool）"
+    if isinstance(value, float):
+        return f"{field_name} 必须为整数"
     try:
         port = int(value)
     except (TypeError, ValueError):
@@ -103,10 +70,14 @@ def validate_port(value, field_name: str = "port") -> str | None:
 
 def validate_timeout(value, field_name: str = "timeout",
                      min_s: float = 0.1, max_s: float = 120.0) -> str | None:
+    if isinstance(value, bool):
+        return f"{field_name} 必须为数字（不得为 bool）"
     try:
         t = float(value)
     except (TypeError, ValueError):
         return f"{field_name} 必须为数字"
+    if not math.isfinite(t):
+        return f"{field_name} 必须为有限数字"
     if not (min_s <= t <= max_s):
         return f"{field_name} 超出范围 {min_s}..{max_s}s: {t}"
     return None
@@ -129,4 +100,8 @@ def validate_url(url: str, *, allowed_schemes: tuple[str, ...],
         errors.append(f"{field_name} 仅允许协议 {list(allowed_schemes)}，收到 {scheme!r}")
     if not parsed.hostname:
         errors.append(f"{field_name} 缺少主机名")
+    try:
+        _ = parsed.port
+    except ValueError:
+        errors.append(f"{field_name} 端口非法")
     return errors

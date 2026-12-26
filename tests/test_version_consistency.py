@@ -7,6 +7,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -21,6 +23,8 @@ def test_version_check_tool_passes():
 
 def test_pyinstaller_bundles_default_config_only():
     """打包配置: 只带公共默认配置，避免夹带本机设备列表/告警密码"""
+    if not (ROOT / "build_pyinstaller.py").exists():
+        pytest.skip("本地构建脚本未纳入远端公开仓库")
     import build_pyinstaller
 
     sources = [src for src, _dest in build_pyinstaller.DATA_FILES]
@@ -31,6 +35,8 @@ def test_pyinstaller_bundles_default_config_only():
 def test_pyinstaller_keeps_unittest_for_matplotlib():
     """打包不得排除 unittest: matplotlib → pyparsing(≥3.3) 依赖它，
     排除后打包产物启动即 ModuleNotFoundError（v3.8.0 打包冒烟发现）"""
+    if not (ROOT / "build_pyinstaller.py").exists():
+        pytest.skip("本地构建脚本未纳入远端公开仓库")
     import build_pyinstaller
 
     assert "unittest" not in build_pyinstaller.EXCLUDES

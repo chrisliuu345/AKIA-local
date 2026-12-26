@@ -8,13 +8,15 @@ v4.9.0 扩展统一实时采集适配器契约：能力声明、配置校验、�
 from __future__ import annotations
 
 import abc
-import contextlib
+import logging
 import math
 import time
 from dataclasses import dataclass
 
 from connectors.contract import CONTRACT_VERSION, AdapterCapabilities
 from core.devices.driver import Sample
+
+logger = logging.getLogger(__name__)
 
 
 class ConnectorError(Exception):
@@ -78,22 +80,35 @@ class ConnectorBase(abc.ABC):
         }
 
     def resolve_secret(self, key: str, default: str = "") -> str:
-        """安全读取连接器凭据：secret_refs[key] -> <key>_enc -> 旧明文回退。"""
+        """安全读取连接器凭据：secret_refs[key]（限 conn_*）-> <key>_enc -> 旧明文回退。"""
+        has_valid_ref = False
         refs = self.config.get("secret_refs")
         if isinstance(refs, dict):
             ref_name = str(refs.get(key) or "").strip()
             if ref_name:
-                from config.settings import get_secret
+                from config.settings import get_secret, is_secret_key
+                if not (ref_name.startswith("conn_") and is_secret_key(ref_name)):
+                    logger.warning("拒绝非法连接器凭据引用: %s", ref_name)
+                    return default
+                has_valid_ref = True
                 val = str(get_secret(ref_name, "") or "")
                 if val:
                     return val
+                logger.warning("连接器凭据引用未解析到值: %s", ref_name)
         enc_val = self.config.get(f"{key}_enc")
         if isinstance(enc_val, str) and enc_val:
-            with contextlib.suppress(Exception):
+            try:
                 from core.secret_store import decrypt_secret
                 decrypted = decrypt_secret(enc_val)
                 if decrypted:
                     return decrypted
+            except Exception as exc:
+                from connectors.sanitize import sanitize_error_text
+                logger.warning("连接器密文凭据 %s 解密失败: %s", key, sanitize_error_text(exc))
+                return default
+        if has_valid_ref:
+            # 显式配置了合法 secret_ref 但为空时，不回退到可能残留的旧明文
+            return default
         plain = self.config.get(key)
         if isinstance(plain, str) and plain:
             return plain

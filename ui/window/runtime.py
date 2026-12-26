@@ -231,86 +231,19 @@ class RuntimeMixin:
         StreamBus → 实时 SPC / OEE / 看板 / 告警 / v4.8.0 批次视图全链路。
         """
         try:
-            from pathlib import Path
+            from connectors.runtime import build_streaming_runtime
 
-            from config.settings import get_setting
-            from connectors.contract import ResourceLimits
-            from connectors.health import HealthRegistry
-            from connectors.mapping import load_mapping_templates
-            from connectors.profiles import load_profiles
-            from connectors.registry import create_drivers, specs_from_settings
-            from core.storage.timeseries import TimeseriesStore, default_store_path
-            from core.streaming.collector import IngestRunner
-            from core.streaming.offline_buffer import OfflineBuffer
-            from core.streaming.quality_guard import StreamQualityGuard
-
-            profiles = [p for p in load_profiles() if p.enabled]
-            if profiles:
-                specs = specs_from_settings([p.to_runtime_spec() for p in profiles])
-            else:
-                specs = specs_from_settings(get_setting("connectors", []))
-            if not specs:
-                return
-            drivers, errors = create_drivers(specs)
-            health = HealthRegistry(
-                base_backoff_s=float(get_setting("connector_backoff_base_s", 1.0)),
-                max_backoff_s=float(get_setting("connector_backoff_max_s", 60.0)),
-            )
-            driver_mappings: dict[str, str] = {}
-            for spec in specs:
-                sname = str(spec.get("name"))
-                health.register(sname, kind="connector")
-                if spec.get("mapping_id"):
-                    driver_mappings[sname] = str(spec["mapping_id"])
-            for name, message in errors:
-                health.mark_error(name, f"初始化失败: {message}")
-            if not drivers:
-                self._connector_health = health
-                return
-
-            db_path = Path(get_setting("ts_db_path", "") or default_store_path())
-            store = TimeseriesStore(db_path)
-            raw_days = float(get_setting("ts_raw_retention_days", 0) or 0)
-            rollup_days = float(get_setting("ts_rollup_retention_days", 0) or 0)
-            limits = ResourceLimits(
-                offline_buffer_max_records=int(
-                    get_setting("connector_buffer_max_records", 50_000) or 50_000
-                ),
-                offline_buffer_max_bytes=int(
-                    get_setting("connector_buffer_max_bytes", 32 * 1024 * 1024)
-                    or 32 * 1024 * 1024
-                ),
-            )
-            obuf = OfflineBuffer(
-                db_path.parent / "offline_buffer.db",
-                max_records=limits.offline_buffer_max_records,
-                max_bytes=limits.offline_buffer_max_bytes,
-            )
-            guard = StreamQualityGuard(
-                out_of_order_window_s=float(
-                    get_setting("connector_ooo_window_s", 60.0) or 60.0
-                ),
-                clock_skew_warn_s=float(
-                    get_setting("connector_clock_skew_warn_s", 5.0) or 5.0
-                ),
-            )
-            runner = IngestRunner(
-                self.stream_bus, store, drivers,
-                raw_retention_s=raw_days * 86400 or None,
-                rollup_retention_s=rollup_days * 86400 or None,
-                health=health,
+            handle = build_streaming_runtime(
+                self.stream_bus,
                 event_sink=self._on_stream_measurements,
-                offline_buffer=obuf,
-                quality_guard=guard,
-                mapping_templates=load_mapping_templates(),
-                driver_mappings=driver_mappings,
-                resource_limits=limits,
+                start=True,
             )
-            runner.start()
-            self._connector_health = health
-            self._ingest_runner = runner
-            self._ts_store = store
-            self._offline_buffer = obuf
+            if handle is None:
+                return
+            self._connector_health = handle.health
+            self._ingest_runner = handle.runner
+            self._ts_store = handle.store
+            self._offline_buffer = handle.offline_buffer
         except Exception:
             import logging
             logging.getLogger(__name__).exception("streaming runtime init failed")
