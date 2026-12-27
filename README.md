@@ -6,7 +6,7 @@
   <img src="assets/logo_wordmark.png" alt="AKIA" width="220" />
 </picture>
 
-<h1>AKIA — 开源本地优先工业工程与质量分析工作台</h1>
+<h1>AKIA — 本地优先IE与质量分析工作台</h1>
 
 <p>将 IE 改善工具、统计质量分析、实时工业采集与可校验的证据链整合在一个离线桌面工作台。</p>
 
@@ -23,9 +23,9 @@
 </p>
 
 <p>
-  <a href="#核心特色">核心特色</a> ·
-  <a href="#界面预览">界面预览</a> ·
-  <a href="#功能一览">功能一览</a> ·
+  <a href="#核心特色">特色</a> ·
+  <a href="#界面预览">界面</a> ·
+  <a href="#功能一览">功能</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#无界面接口与文档">CLI / SDK / MCP</a> ·
   <a href="ROADMAP.md">路线图</a> ·
@@ -40,7 +40,7 @@
 
 ---
 
-## 核心特色
+## 特色
 
 > 无需账号、无需订阅、无需在线激活。核心分析默认完全离线，数据与密钥始终留在你的设备上。
 
@@ -52,7 +52,7 @@
 | **统一实时采集与健康治理** | 基于统一适配器契约接入 OPC UA、Modbus TCP/RTU、MQTT、串口量具、CMM DMIS 及 HTTP 轮询/安全 Webhook；内置断网缓冲、乱序/重复检测、时钟偏差告警与无硬件契约验收工具。 |
 | **桌面工作台 + 无界面自动化** | 除桌面 GUI 外，提供无界面 CLI/SDK、只读本地 MCP stdio 服务、带版本与逐项哈希的 `.qda` 数据资产格式、规则包、插件扩展及须人工确认的可选 AI 辅助。 |
 
-## 界面预览
+## 界面
 
 <table>
   <tr>
@@ -74,7 +74,7 @@ flowchart LR
   C --> D["证据账本 / 多格式报告 / CLI · MCP"]
 ```
 
-## 功能一览
+## 功能
 
 | 模块 | 核心能力 |
 | --- | --- |
@@ -112,7 +112,7 @@ sudo dnf install ./AKIA-4.9.0-x86_64.rpm
 
 ### Windows
 
-从 [GitHub Releases](https://github.com/chrisliuu345/AKIA-local/releases) 下载 `AKIA-Setup-4.9.0.exe` 并双击安装。
+从 [GitHub Releases](https://github.com/chrisliuu345/AKIA-local/releases) 下载 `AKIA-Setup-4.9.0.exe` 并双击安装。可选是否安装数据采集拓展组件
 
 ### 从源码运行
 
