@@ -23,9 +23,9 @@
 </p>
 
 <p>
-  <a href="#核心特色">特色</a> ·
-  <a href="#界面预览">界面</a> ·
-  <a href="#功能一览">功能</a> ·
+  <a href="#特色">特色</a> ·
+  <a href="#界面">界面</a> ·
+  <a href="#功能">功能</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#无界面接口与文档">CLI / SDK / MCP</a> ·
   <a href="ROADMAP.md">路线图</a> ·
