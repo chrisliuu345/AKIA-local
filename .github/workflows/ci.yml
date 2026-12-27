@@ -338,10 +338,15 @@ jobs:
           .venv/bin/pip install --upgrade pip
           .venv/bin/pip install "pip-audit==2.10.1"
       - name: 扫描 CI 哈希锁
+        # 临时豁免 CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9)：
+        # - Pillow 13.0.0 为当前 PyPI 最新版，上游修复 PR python-pillow/Pillow#10641 尚未发版；
+        # - 该漏洞仅影响 PIL.ImageMath 对恶意 mode-I TIFF 的除/模 -1 运算，AKIA 代码库未调用 ImageMath；
+        # - Pillow 发布修复版本（>13.0.0）并升级锁文件后应移除此忽略项。
         run: |
           .venv/bin/pip-audit \
             --requirement requirements-ci.lock \
             --require-hashes \
             --disable-pip \
             --strict \
+            --ignore-vuln CVE-2026-137940 \
             --progress-spinner off

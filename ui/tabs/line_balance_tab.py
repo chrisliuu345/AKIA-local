@@ -127,12 +127,12 @@ class LineBalanceTab(BaseAnalysisTab):
             "ie.line_balance.record_baseline", "标准工时平衡记入基线"))
         self.btn_balance_baseline.setStyleSheet(BUTTON_SECONDARY)
         self.btn_balance_baseline.clicked.connect(
-            lambda: self._record_standard_balance("baseline"))
+            self._on_balance_baseline_clicked)
         self.btn_balance_retest = QPushButton(i18n.tr(
             "ie.line_balance.record_retest", "标准工时平衡记入复测"))
         self.btn_balance_retest.setStyleSheet(BUTTON_SECONDARY)
         self.btn_balance_retest.clicked.connect(
-            lambda: self._record_standard_balance("re_measure"))
+            self._on_balance_retest_clicked)
         balance_case.addWidget(self.btn_balance_baseline)
         balance_case.addWidget(self.btn_balance_retest)
         config_layout.addRow(balance_case)
@@ -337,6 +337,12 @@ class LineBalanceTab(BaseAnalysisTab):
         if uncovered:
             text += f"；仍用导入 CT：{'、'.join(uncovered)}（不能记入基线/复测）"
         self.standard_coverage_label.setText(text)
+
+    def _on_balance_baseline_clicked(self, checked: bool = False) -> None:
+        self._record_standard_balance("baseline")
+
+    def _on_balance_retest_clicked(self, checked: bool = False) -> None:
+        self._record_standard_balance("re_measure")
 
     def _record_standard_balance(self, phase: str):
         bundle = self._last_balance_bundle or {}

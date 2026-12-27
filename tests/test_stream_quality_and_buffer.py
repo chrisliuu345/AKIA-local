@@ -166,7 +166,12 @@ def test_ingest_runner_offline_buffer_replay_mapping_and_events(tmp_path):
     runner.start()
     try:
         deadline = time.time() + 3.0
-        while time.time() < deadline and store.count("edge-1") < 2:
+        while time.time() < deadline and (
+            store.count("edge-1") < 2
+            or buf.stats("edge-1")["buffered_records"] > 0
+            or not events
+            or health.snapshot().get("edge-1", {}).get("extra", {}).get("duplicates", 0) < 1
+        ):
             time.sleep(0.03)
         rows = store.query("edge-1")
         assert len(rows) == 2
@@ -240,7 +245,12 @@ def test_offline_replay_preserves_meta_and_store_failure_does_not_reconnect(tmp_
     runner.start()
     try:
         deadline = time.time() + 4.0
-        while time.time() < deadline and (store.count("drv-1") < 1 or not events):
+        while time.time() < deadline and (
+            store.count("drv-1") < 1
+            or not events
+            or buf.stats("drv-1")["buffered_records"] > 0
+            or health.snapshot().get("drv-1", {}).get("samples", 0) < 1
+        ):
             time.sleep(0.03)
         assert store.count("drv-1") == 1
         assert buf.stats("drv-1")["buffered_records"] == 0
