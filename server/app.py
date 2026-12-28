@@ -518,8 +518,6 @@ def create_app(bus: StreamBus, store: TimeseriesStore | None = None,
         unsub = None
         task = None
         try:
-            await ws.accept()
-            active_ws.add(ws)
             loop = asyncio.get_running_loop()
             queue: asyncio.Queue = asyncio.Queue(maxsize=ws_qmax)
             device = ws.query_params.get("device", "")
@@ -550,7 +548,10 @@ def create_app(bus: StreamBus, store: TimeseriesStore | None = None,
                 with contextlib.suppress(RuntimeError):
                     loop.call_soon_threadsafe(_enqueue_drop_oldest, payload)
 
+            # 必须在 ws.accept() 发送 101 之前完成总线订阅，防止握手完成瞬间的 publish 漏广播。
             unsub = bus.subscribe(device or None, on_batch)
+            await ws.accept()
+            active_ws.add(ws)
 
             async def sender():
                 try:

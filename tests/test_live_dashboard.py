@@ -93,6 +93,26 @@ def test_ws_broadcast(server):
     assert received and received[0]["dev"] == "mock-a" and received[0]["v"] == 42.0
 
 
+def test_ws_immediate_publish_after_connect_no_missed_broadcast(server):
+    """回归: 客户端握手返回瞬间立即 publish 不得因 accept→subscribe 间隙漏广播。"""
+    import websockets.sync.client as ws_client
+
+    bus, _store, addr = server
+    for i in range(10):
+        with ws_client.connect(f"ws://{addr}/ws/stream") as ws:
+            bus.publish("burst-dev", [Sample("burst-dev", "CH0", float(i), 100.0 + i)])
+            got = []
+            deadline = time.time() + 5
+            while time.time() < deadline and not got:
+                try:
+                    msg = _json.loads(ws.recv(timeout=1))
+                except TimeoutError:
+                    continue
+                if msg["type"] == "batch":
+                    got = [s for s in msg["samples"] if s["dev"] == "burst-dev" and s["v"] == float(i)]
+            assert got, f"第 {i} 次握手后立即发布未收到广播"
+
+
 def test_50_concurrent_ws_connections(server):
     import contextlib
 
