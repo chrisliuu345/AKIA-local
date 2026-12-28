@@ -18,8 +18,18 @@ from core.devices.monitor import DeviceMonitor
 
 import os
 import sys
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "firmware"))
-import maixcam_server
+_FIRMWARE_DIR = os.path.join(os.path.dirname(__file__), "..", "firmware")
+if os.path.isdir(_FIRMWARE_DIR) and _FIRMWARE_DIR not in sys.path:
+    sys.path.insert(0, _FIRMWARE_DIR)
+try:
+    import maixcam_server
+except ModuleNotFoundError:
+    maixcam_server = None
+
+_requires_firmware = pytest.mark.skipif(
+    maixcam_server is None,
+    reason="本地固件目录 firmware/ 未纳入公开仓库，跳过固件逻辑测试",
+)
 
 
 pytestmark = [pytest.mark.requires_socket]
@@ -214,6 +224,7 @@ class TestMonitorNetworkAttach:
         mon.detach(dev)
 
 
+@_requires_firmware
 class TestMaixcamServerLogic:
     def test_handle_hello(self):
         state = {"stream_on": False}
@@ -264,6 +275,7 @@ class TestMaixcamServerLogic:
             {"type": "whatever"}, {"stream_on": False}) == []
 
 
+@_requires_firmware
 class TestMaixcamServerEndToEnd:
     """固件 handle_message 直接跑在环回服务端上（更接近实机）。"""
 
