@@ -49,6 +49,22 @@ def test_guide_documents_realtime_tooling():
         assert item in html, f"指南缺少 {item} 说明"
 
 
+def test_guide_v49_sections_and_local_images():
+    import re
+
+    html = GUIDE.read_text(encoding="utf-8")
+    for anchor in ("quality-loop", "automation", "install"):
+        assert f'id="{anchor}"' in html, f"缺少锚点 {anchor}"
+        assert f'href="#{anchor}"' in html, f"目录缺少 #{anchor} 链接"
+    for item in ("量具", "批次", "akia_sdk", ".qda", "AGPL-3.0-or-later", "COMMERCIAL-LICENSE.md"):
+        assert item in html, f"指南缺少 v4.9.0 关键说明 {item}"
+    image_refs = re.findall(r'src="(images/[^"]+)"', html)
+    assert image_refs, "指南未引用任何本地图片"
+    for rel in image_refs:
+        img = GUIDE.parent / rel
+        assert img.is_file() and img.stat().st_size > 0, f"指南图片缺失或为空: {rel}"
+
+
 def test_build_scripts_package_help_dir():
     import pytest
 

@@ -3,69 +3,191 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>AKIA 使用指南</title>
 <style>
 :root{
-  --brand:#4F73DC; --ink:#171717; --muted:#5C5C5C;
-  --line:#E0E0E0; --bg:#F6F6F6; --card:#fff;
+  --brand-light:#3559C7; --brand-dark:#7FA1FF;
+  --brand-soft-light:#EEF2FC; --brand-soft-dark:#1F2B4D;
+  --ink-light:#171717; --ink-dark:#ECECEC;
+  --muted-light:#595959; --muted-dark:#B0B0B0;
+  --line-light:#DFDFDF; --line-dark:#333333;
+  --bg-light:#F4F5F7; --bg-dark:#141414;
+  --card-light:#FFFFFF; --card-dark:#1E1E1E;
+  --surface-light:#F7F7F8; --surface-dark:#262626;
+  --header-light:#FFFFFF; --header-dark:#191919;
+  --code-light:#F0F2F5; --code-dark:#2B2B2B;
+  --tag-light:#E8ECF5; --tag-dark:#263252;
+  --note-border-light:#C8D4F5; --note-border-dark:#3D4F85;
+
+  --brand:var(--brand-light);
+  --brand-soft:var(--brand-soft-light);
+  --ink:var(--ink-light);
+  --muted:var(--muted-light);
+  --line:var(--line-light);
+  --bg:var(--bg-light);
+  --card:var(--card-light);
+  --surface:var(--surface-light);
+  --header:var(--header-light);
+  --code:var(--code-light);
+  --tag:var(--tag-light);
+  --note-border:var(--note-border-light);
+
+  color-scheme:light dark;
 }
+@media (prefers-color-scheme: dark){
+  :root{
+    --brand:var(--brand-dark);
+    --brand-soft:var(--brand-soft-dark);
+    --ink:var(--ink-dark);
+    --muted:var(--muted-dark);
+    --line:var(--line-dark);
+    --bg:var(--bg-dark);
+    --card:var(--card-dark);
+    --surface:var(--surface-dark);
+    --header:var(--header-dark);
+    --code:var(--code-dark);
+    --tag:var(--tag-dark);
+    --note-border:var(--note-border-dark);
+  }
+}
+@supports (color: light-dark(white, black)){
+  :root{
+    --brand:light-dark(var(--brand-light), var(--brand-dark));
+    --brand-soft:light-dark(var(--brand-soft-light), var(--brand-soft-dark));
+    --ink:light-dark(var(--ink-light), var(--ink-dark));
+    --muted:light-dark(var(--muted-light), var(--muted-dark));
+    --line:light-dark(var(--line-light), var(--line-dark));
+    --bg:light-dark(var(--bg-light), var(--bg-dark));
+    --card:light-dark(var(--card-light), var(--card-dark));
+    --surface:light-dark(var(--surface-light), var(--surface-dark));
+    --header:light-dark(var(--header-light), var(--header-dark));
+    --code:light-dark(var(--code-light), var(--code-dark));
+    --tag:light-dark(var(--tag-light), var(--tag-dark));
+    --note-border:light-dark(var(--note-border-light), var(--note-border-dark));
+    accent-color:var(--brand);
+    scrollbar-color:var(--line) transparent;
+  }
+}
+@supports not (scrollbar-color: auto){
+  nav.toc::-webkit-scrollbar{width:8px;height:8px}
+  nav.toc::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
+  nav.toc::-webkit-scrollbar-track{background:transparent}
+}
+
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
-body{margin:0;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;
+body{margin:0;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",system-ui,sans-serif;
      color:var(--ink);background:var(--bg);line-height:1.7}
 a{color:var(--brand);text-decoration:none}
 a:hover{text-decoration:underline}
-header.top{background:#F3F3F3;color:var(--ink);padding:14px 28px;
-  display:flex;align-items:center;gap:14px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
-header.top .logo{font-size:20px;font-weight:650;letter-spacing:.3px}
-header.top .tag{background:#E8E8E8;border-radius:12px;padding:2px 12px;font-size:12.5px}
+:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+
+header.top{position:sticky;top:0;z-index:5;background:var(--header);color:var(--ink);
+  padding:13px 28px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  border-bottom:1px solid var(--line)}
+header.top .logo{font-size:19px;font-weight:700;letter-spacing:.3px}
+header.top .tag{background:var(--tag);color:var(--brand);border-radius:12px;
+  padding:2px 11px;font-size:12.5px;font-weight:600}
 header.top .meta{margin-left:auto;font-size:12.5px;color:var(--muted)}
-.wrap{display:flex;max-width:1180px;margin:0 auto;gap:28px;padding:24px 20px 48px}
-nav.toc{width:220px;flex:0 0 220px;position:sticky;top:16px;align-self:flex-start;
-  max-height:calc(100vh - 32px);overflow:auto;background:var(--card);
-  border:1px solid var(--line);border-radius:10px;padding:12px 8px}
-nav.toc .grp{font-size:12px;color:#737373;font-weight:650;margin:12px 8px 4px}
-nav.toc a{display:block;padding:5px 10px;border-radius:6px;font-size:13.5px;color:var(--ink)}
-nav.toc a:hover{background:#F0F0F0;text-decoration:none}
+
+.wrap{display:flex;max-width:1220px;margin:0 auto;gap:24px;padding:22px 20px 48px}
+nav.toc{width:236px;flex:0 0 236px;position:sticky;top:72px;align-self:flex-start;
+  max-height:calc(100vh - 88px);overflow:auto;background:var(--card);
+  border:1px solid var(--line);border-radius:10px;padding:12px 8px;
+  scroll-target-group:auto}
+nav.toc .find{display:block;margin:4px 8px 6px;font-size:12.5px;color:var(--muted);font-weight:600}
+nav.toc .find input{width:100%;margin-top:4px;border:1px solid var(--line);border-radius:6px;
+  padding:6px 9px;font:inherit;font-size:13px;background:var(--surface);color:var(--ink)}
+nav.toc .find-status{margin:0 8px 8px;font-size:12px;color:var(--muted);min-height:1.2em}
+nav.toc .grp{font-size:11.5px;color:var(--muted);font-weight:700;margin:12px 10px 4px;
+  text-transform:uppercase;letter-spacing:.03em}
+nav.toc a{display:block;padding:5px 10px 5px 12px;border-radius:6px;font-size:13.5px;
+  color:var(--ink);border-left:3px solid transparent}
+nav.toc a:hover{background:var(--surface);text-decoration:none}
+nav.toc a:is(:target-current, .active){background:var(--brand-soft);color:var(--brand);
+  font-weight:650;border-left-color:var(--brand)}
+
 main{flex:1;min-width:0}
 section.card{background:var(--card);border:1px solid var(--line);border-radius:10px;
   padding:22px 26px;margin-bottom:18px;scroll-margin-top:76px}
-header.top{position:sticky;top:0;z-index:5}
-:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
-nav.toc{top:72px;max-height:calc(100vh - 88px)}
-nav.toc a.active{background:#EEF2FC;color:var(--brand);font-weight:650}
-nav.toc .find{display:block;margin:4px 8px 8px}
-nav.toc .find input{width:100%;border:1px solid var(--line);border-radius:6px;
-  padding:6px 8px;font:inherit;font-size:13px;background:#fff}
-td code{display:inline-block;margin:2px 4px 2px 0}
-h1{font-size:22px;margin:0 0 8px}
+section.card:focus{outline:none}
+h1{font-size:23px;margin:0 0 8px}
 h2{font-size:18px;margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
 h3{font-size:15.5px;margin:18px 0 6px}
 h3[id]{scroll-margin-top:76px}
+h3[id]:focus{outline:none}
 p{margin:8px 0}
 ul,ol{padding-left:22px;margin:8px 0}
-li{margin:3px 0}
-code,pre{font-family:Consolas,"Courier New",monospace;font-size:13px}
-code{background:#F3F3F3;border-radius:4px;padding:1px 6px}
-pre{background:#F7F7F7;border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow:auto}
-.task{border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin:12px 0;background:#FAFAFA}
-.task .do{margin:0}
-.task b.k{display:inline-block;min-width:3.2em;color:#171717}
-figure.shot{margin:12px 0 4px}
+li{margin:4px 0}
+code,pre{font-family:"JetBrains Mono",Consolas,"Courier New",monospace;font-size:12.8px}
+code{background:var(--code);border-radius:4px;padding:1px 6px}
+pre{background:var(--surface);border:1px solid var(--line);border-radius:8px;
+  padding:12px 14px;overflow:auto;line-height:1.55}
+kbd{font-family:inherit;font-size:12px;background:var(--surface);border:1px solid var(--line);
+  border-bottom-width:2px;border-radius:4px;padding:1px 5px;white-space:nowrap}
+
+.pill-row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}
+.pill{background:var(--surface);border:1px solid var(--line);border-radius:999px;
+  padding:2px 11px;font-size:12.5px;color:var(--muted)}
+.task{border:1px solid var(--line);border-radius:8px;padding:11px 14px;margin:10px 0;background:var(--surface)}
+.task .do{margin:2px 0}
+.task b.k{display:inline-block;min-width:3.2em;color:var(--ink)}
+figure.shot{margin:12px 0 6px}
 figure.shot img{width:100%;height:auto;border:1px solid var(--line);border-radius:8px;display:block;background:#141414}
-figure.shot figcaption{font-size:13px;color:var(--muted);margin-top:6px}
-table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13.5px}
-th{background:#F3F3F3;padding:7px 10px;text-align:left;font-weight:650}
-td{border:1px solid var(--line);padding:6px 10px}
+figure.shot figcaption{font-size:12.8px;color:var(--muted);margin-top:6px}
+.table-wrap{overflow-x:auto;margin:10px 0}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{background:var(--surface);padding:7px 10px;text-align:left;font-weight:650;border:1px solid var(--line)}
+td{border:1px solid var(--line);padding:6px 10px;vertical-align:top}
 td.k{white-space:nowrap;font-weight:650}
-.note{background:#F7F7F7;border:1px solid var(--line);border-radius:8px;padding:10px 14px;font-size:13.5px;margin:10px 0}
-details{border:1px solid var(--line);border-radius:8px;margin:8px 0;background:#fff;overflow:hidden}
-details summary{cursor:pointer;padding:10px 14px;font-weight:650;background:#F7F7F7;list-style:none}
+td code{display:inline-block;margin:2px 4px 2px 0}
+.note{background:var(--brand-soft);border:1px solid var(--note-border);
+  border-radius:8px;padding:10px 14px;font-size:13.5px;margin:12px 0}
+
+/* Accordion (FAQ) */
+.accordion-head{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding-bottom:8px;border-bottom:1px solid var(--line);margin-bottom:12px}
+.accordion-head h2{margin:0;padding:0;border:0}
+.btn-toggle-all{font:inherit;font-size:12.5px;padding:4px 11px;border-radius:6px;
+  border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer;white-space:nowrap}
+.btn-toggle-all:hover{background:var(--brand-soft);color:var(--brand);border-color:var(--note-border)}
+[command="--toggle-all"][aria-expanded="true"] .expand,
+[command="--toggle-all"][aria-expanded="false"] .collapse{display:none}
+details{border:1px solid var(--line);border-radius:8px;margin:8px 0;background:var(--card);overflow:hidden}
+details summary{cursor:pointer;padding:10px 14px;font-weight:650;background:var(--surface);
+  list-style:none;display:flex;align-items:center;gap:0.55ch}
 details summary::-webkit-details-marker{display:none}
+details summary::before{content:"";inline-size:1em;block-size:1em;flex-shrink:0;
+  background-color:currentColor;
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M3.5 6 8 10.5 12.5 6'/%3E%3C/svg%3E") no-repeat center / contain;
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M3.5 6 8 10.5 12.5 6'/%3E%3C/svg%3E") no-repeat center / contain;
+  rotate:-90deg}
+details[open] > summary::before{rotate:0deg}
+details::details-content{interpolate-size:allow-keywords;overflow:clip;contain:layout}
+details:not([open])::details-content{block-size:0}
+@media (prefers-reduced-motion: no-preference){
+  details summary::before{transition:rotate .2s ease}
+  details::details-content{transition:block-size .24s ease, content-visibility .24s ease, display .24s ease;
+    transition-behavior:allow-discrete}
+}
 details .ans{padding:10px 16px 12px}
-footer{max-width:1180px;margin:0 auto;padding:0 20px 36px;color:#737373;font-size:12.5px}
-@media (max-width:820px){.wrap{flex-direction:column} nav.toc{position:static;width:auto;flex:auto;max-height:none}}
-@media print{header.top,nav.toc{display:none}.wrap{display:block;padding:0}section.card{break-inside:avoid}}
+details .ans p{margin:4px 0}
+
+footer{max-width:1220px;margin:0 auto;padding:0 20px 36px;color:var(--muted);font-size:12.5px}
+@media (max-width:860px){
+  .wrap{flex-direction:column;padding:16px 14px 36px}
+  nav.toc{position:static;width:auto;flex:auto;max-height:none}
+  header.top .meta{margin-left:0}
+}
+@media print{
+  :root{color-scheme:light;--ink:#171717;--muted:#595959;--line:#D4D4D4;--bg:#fff;
+    --card:#fff;--surface:#F6F6F6;--code:#F0F0F0;--brand-soft:#EEF2FC;--note-border:#C8D4F5}
+  header.top,nav.toc,.btn-toggle-all{display:none}
+  .wrap{display:block;padding:0}
+  section.card{break-inside:avoid;border-color:#D4D4D4}
+  details::details-content{block-size:auto !important;content-visibility:visible !important}
+}
 </style>
 </head>
 <body>
@@ -79,94 +201,114 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 36px;color:#737373;font-siz
 <div class="wrap">
 <nav class="toc" aria-label="本页目录">
   <label class="find">查找
-    <input id="guide-find" type="search" placeholder="输入关键词" autocomplete="off">
+    <input id="guide-find" type="search" placeholder="输入关键词（如 量具、MQTT）" autocomplete="off">
   </label>
+  <div class="find-status" id="find-status" aria-live="polite"></div>
   <div class="grp">开始</div>
+  <a href="#intro">开始使用</a>
   <a href="#quick-start">四条起步路径</a>
-  <a href="#ui">界面</a>
+  <a href="#ui">界面与快捷键</a>
   <a href="#data-import">导入数据</a>
   <a href="#templates">分析模板与批量</a>
-  <div class="grp">分析</div>
+  <div class="grp">分析与闭环</div>
   <a href="#modules">模块总览</a>
-  <a href="#modules-ie">IE 工具</a>
-  <a href="#charts">看结果</a>
-  <a href="#export">导出</a>
-  <div class="grp">其余</div>
+  <a href="#modules-ie">IE 工具与证据链</a>
+  <a href="#quality-loop">质量闭环与证据</a>
+  <a href="#charts">查看结果</a>
+  <a href="#export">导出与资产</a>
+  <div class="grp">扩展与运维</div>
   <a href="#ai">QAM Harness</a>
-  <a href="#realtime">实时看板</a>
-  <a href="#hardware">硬件</a>
+  <a href="#realtime">实时采集与看板</a>
+  <a href="#automation">CLI / SDK / MCP 与插件</a>
+  <a href="#hardware">硬件扩展</a>
   <a href="#install">安装</a>
   <a href="#faq">常见问题</a>
-  <a href="#support">支持</a>
+  <a href="#support">支持与许可</a>
 </nav>
 
 <main>
 
-<section class="card" id="intro">
-  <h1>开始使用</h1>
-  <p>AKIA 是本机离线运行的工业工程与质量分析软件，无需账号。下文按操作路径说明：入口、界面反馈与结果。</p>
+<section class="card" id="intro" tabindex="-1">
+  <h1>开始使用 AKIA</h1>
+  <p>AKIA 是本机离线运行的工业工程（IE）与质量分析桌面工作台，无需账号、订阅或在线激活。核心分析默认零外网通信，数据、证据账本与加密凭据始终保存在你的设备上。</p>
+  <div class="pill-row">
+    <span class="pill">38 个已注册分析页签</span>
+    <span class="pill">质量特性 · 量具门禁 · 批次判定</span>
+    <span class="pill">统一实时采集底座</span>
+    <span class="pill">CLI / SDK / 只读 MCP / 插件 API 2.1</span>
+    <span class="pill">AGPL-3.0-or-later | 商业授权</span>
+  </div>
 </section>
 
-<section class="card" id="quick-start">
+<section class="card" id="quick-start" tabindex="-1">
   <h2>四条起步路径</h2>
 
   <h3>1. 启动</h3>
   <div class="task">
-    <p class="do"><b class="k">操作</b>Linux 运行 <code>AKIA-4.9.0-x86_64.AppImage</code>；Windows 从开始菜单打开。</p>
-    <p class="do"><b class="k">界面</b>左侧为功能侧栏，右侧为欢迎页。</p>
-    <p class="do"><b class="k">结果</b>可导入数据、打开项目，或直接进入抽样查表。</p>
+    <p class="do"><b class="k">操作</b>Linux 运行 <code>AKIA-4.9.0-x86_64.AppImage</code>（或通过 <code>.deb</code> / <code>.rpm</code> 安装后启动）；Windows 从开始菜单打开。</p>
+    <p class="do"><b class="k">界面</b>左侧为可收起的功能侧栏与版本标识（<code>v4.9.0</code>），右侧为欢迎页与常用入口。</p>
+    <p class="do"><b class="k">结果</b>可导入工作表 / IE 数据、打开 <code>.qap</code> 项目、进入改善案例，或直接做抽样查表。</p>
   </div>
   <figure class="shot">
-    <img src="images/welcome.png" alt="欢迎页：导入工作表、打开项目、新建分析">
-    <figcaption>欢迎页入口：导入工作表、打开项目、新建分析等。</figcaption>
+    <img src="images/welcome.png" alt="AKIA v4.9.0 欢迎页：导入工作表、打开项目、导入 IE 数据、新建分析、智能诊断与改善案例入口">
+    <figcaption>v4.9.0 欢迎页：常见分析、项目与闭环入口集中展示。</figcaption>
   </figure>
 
-  <h3 id="data-import">2. 导入数据或打开项目</h3>
+  <h3 id="data-import" tabindex="-1">2. 导入数据或打开项目</h3>
   <div class="task">
-    <p class="do"><b class="k">操作</b>欢迎页「导入工作表」或「文件 → 导入工作表」（<code>Ctrl+O</code>）。已有项目用「打开项目」或「文件 → 打开项目 (.qap)」。</p>
-    <p class="do"><b class="k">界面</b>工作表支持 Excel / CSV；项目文件为 <code>.qap</code>。IE 工时用「导入 IE 数据」，数据库用「导入数据库」。</p>
-    <p class="do"><b class="k">结果</b>数据载入当前会话，状态栏显示来源。后续分析页共用这份数据。</p>
+    <p class="do"><b class="k">操作</b>欢迎页「导入工作表」或「文件 → 导入工作表」（<kbd>Ctrl+O</kbd>）。已有项目用「打开项目」或「文件 → 打开项目 (.qap)」（<kbd>Ctrl+Shift+O</kbd>）。</p>
+    <p class="do"><b class="k">界面</b>工作表支持 Excel（优先使用 calamine 引擎）/ CSV；IE 工序与工时观测经「文件 → 导入 IE 数据」导入；数据库经「文件 → 导入数据库」接入；跨项目复用数据可导入导出 <code>.qda</code> 本地数据资产；脱敏协作使用分享包。</p>
+    <p class="do"><b class="k">结果</b>数据载入当前会话，状态栏显示来源；同一会话内的分析页共享该份数据。</p>
   </div>
-  <p>测量列以特性命名（如「直径」）。数据库单表上限 10 万行；超出时提示截断，分析仅基于已载入行。</p>
+  <p>测量列建议以质量特性命名（如「轴径_mm」）。数据库单表默认上限 10 万行；超出时明确提示截断，分析仅基于已载入行。耗时导入、导出与项目读写均在后台线程执行，不会冻结界面。</p>
 
   <h3>3. SPC 控制图</h3>
   <div class="task">
-    <p class="do"><b class="k">操作</b>侧栏「质量分析工具 → SPC 控制图」，选择类型与测量列后按 <code>F5</code> 运行。</p>
-    <p class="do"><b class="k">界面</b>默认 XBar-R、子组大小 5；规格限按需填写 USL / LSL。</p>
-    <p class="do"><b class="k">结果</b>上方为控制图（CL、UCL、LCL 与判异点），下方为图表选项与数值结论。普通滚轮翻页，Ctrl+滚轮缩放横轴。</p>
+    <p class="do"><b class="k">操作</b>侧栏「质量分析工具 → SPC 控制图」，选择图型与测量列，按需关联质量特性与 USL / LSL 后运行。</p>
+    <p class="do"><b class="k">界面</b>默认 XBar-R、子组大小 5；绑定质量特性后，控制图顶部同步显示量具放行门禁状态（GR&amp;R 合格 / 超限警示）。</p>
+    <p class="do"><b class="k">结果</b>上方显示控制图（CL、UCL、LCL 与判异点），下方为图表选项与数值结论。普通滚轮翻页，<kbd>Ctrl</kbd>+滚轮缩放横轴，<kbd>Shift</kbd>+滚轮缩放纵轴。</p>
   </div>
   <figure class="shot">
-    <img src="images/spc.png" alt="SPC 结果：上方是 XBar-R 图，右侧是图例">
-    <figcaption>运行后：图在上，选项与数值表在下。</figcaption>
+    <img src="images/spc.png" alt="AKIA v4.9.0 SPC 控制图结果：显示量具放行门禁徽标与 XBar-R 双图">
+    <figcaption>v4.9.0 SPC 控制图（合成数据）：关联质量特性后可见量具放行门禁状态。</figcaption>
   </figure>
 
   <h3>4. AQL 抽样查表</h3>
   <div class="task">
-    <p class="do"><b class="k">操作</b>侧栏「抽样检验」，保持「AQL 查表」，填写批量与 AQL 后点「查表」。</p>
-    <p class="do"><b class="k">结果</b>给出字码、样本量、Ac / Re 与标准复核状态标记。支持一般水平 I–III 与特殊水平 S-1–S-4，无需先导入工作表。</p>
+    <p class="do"><b class="k">操作</b>侧栏「抽样检验」，保持「AQL 查表」，填写批量、AQL 与检验水平后点击「查表」。</p>
+    <p class="do"><b class="k">结果</b>输出字码、样本量、Ac / Re 与<strong>标准复核状态</strong>标记。支持一般水平 I–III 与特殊水平 S-1–S-4，无需先导入工作表。</p>
   </div>
   <figure class="shot">
-    <img src="images/sampling.png" alt="抽样检验 AQL 查表结果">
-    <figcaption>AQL 查表示例（批量 1000、AQL 1.0 → 字码 J，n=80，Ac=2，Re=3）。</figcaption>
+    <img src="images/sampling.png" alt="AKIA v4.9.0 抽样检验 AQL 查表结果，显示字码 J、样本量 80、Ac 2、Re 3 及标准复核状态">
+    <figcaption>AQL 查表示例（批量 1000、AQL 1.0、一般水平 II → 字码 J，n=80，Ac=2，Re=3，附标准复核状态提示）。</figcaption>
   </figure>
+  <p class="note">未完成合法 ISO 2859-1 / GB/T 2828.1 原文逐格核对的方案会在界面与证据账本中显式标注复核状态；自动化复核清单见仓库 <code>docs/standards-validation.md</code>。</p>
 </section>
 
-<section class="card" id="ui">
-  <h2>界面结构</h2>
-  <table>
-    <tr><th>区域</th><th>说明</th></tr>
-    <tr><td class="k">侧栏</td><td>质量分析、IE、图表、抽样等分组。可收起（<code>Ctrl+B</code>）。</td></tr>
-    <tr><td class="k">分析页</td><td>上方参数与数据，下方结果（图、选项、结论）。</td></tr>
-    <tr><td class="k">菜单</td><td>文件：导入 / 项目 / 导出。工具：设置、批量调度、产线配置、告警与看板。帮助：使用指南（F1）。</td></tr>
-    <tr><td class="k">显示模式</td><td>「显示 → 显示模式」或 <code>F11</code>，适于投屏。</td></tr>
-  </table>
+<section class="card" id="ui" tabindex="-1">
+  <h2>界面与快捷键</h2>
+  <div class="table-wrap">
+    <table>
+      <tr><th>快捷键 / 区域</th><th>说明</th></tr>
+      <tr><td class="k"><kbd>Ctrl+K</kbd> / <kbd>Ctrl+P</kbd></td><td>打开全局命令面板，按名称或关键词快速跳转全部 38 个页签、插件页签与常用操作。</td></tr>
+      <tr><td class="k"><kbd>Ctrl+B</kbd></td><td>展开或收起左侧导航栏（宽度平滑切换）。</td></tr>
+      <tr><td class="k"><kbd>Ctrl+O</kbd></td><td>导入质量数据工作表（Excel / CSV）。</td></tr>
+      <tr><td class="k"><kbd>Ctrl+S</kbd></td><td>保存当前分析会话。</td></tr>
+      <tr><td class="k"><kbd>Ctrl+Shift+S</kbd> / <kbd>Ctrl+Shift+O</kbd></td><td>保存 / 打开项目文件（<code>.qap</code>）。</td></tr>
+      <tr><td class="k"><kbd>Ctrl+Shift+B</kbd></td><td>批量运行分析。</td></tr>
+      <tr><td class="k"><kbd>F1</kbd></td><td>在系统浏览器中打开本离线使用指南（<code>config/help/guide.html</code>）。</td></tr>
+      <tr><td class="k"><kbd>F11</kbd></td><td>切换显示模式（「显示 → 显示模式」），适合会议投屏与车间展示。</td></tr>
+      <tr><td class="k"><kbd>Ctrl+Q</kbd></td><td>退出软件。</td></tr>
+    </table>
+  </div>
+  <p>所有已注册页签在<strong>侧栏、分析菜单、命令面板</strong>保持同一份清单（<code>ui/_tab_registry.py</code>），不会出现入口缺失。</p>
 </section>
 
-<section class="card" id="templates">
+<section class="card" id="templates" tabindex="-1">
   <h2>分析模板与批量</h2>
   <div class="task">
-    <p class="do"><b class="k">操作</b>「文件 → 导入分析模板」（JSON 或 Excel）。多份模板排队用「工具 → 批量调度」。</p>
-    <p class="do"><b class="k">结果</b>按模板中的列名与规格限依次执行。字段说明见「帮助 → 模板格式说明」。</p>
+    <p class="do"><b class="k">操作</b>「文件 → 导入分析模板」（JSON 或 Excel）。多份模板排队执行使用「工具 → 批量调度」。</p>
+    <p class="do"><b class="k">结果</b>按模板声明的列名、子组与规格限依次执行。字段说明见「帮助 → 模板格式说明」。</p>
   </div>
   <h3>最小 JSON 示例</h3>
   <pre>{
@@ -179,133 +321,236 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 36px;color:#737373;font-siz
     "lsl": 9.5
   }]
 }</pre>
-  <p>亦可使用单一 <code>analysis</code> 对象。Excel 中每个工作表为一项分析（A 列参数名，B 列参数值）。</p>
+  <p>亦可使用单一 <code>analysis</code> 对象。Excel 中每个工作表对应一项分析（A 列参数名，B 列参数值）。</p>
   <h3>可用分析类型（25 种）</h3>
-  <table>
-    <tr><th>类别</th><th>analysis_type</th></tr>
-    <tr><td class="k">控制图</td><td><code>xbar_r</code> <code>xbar_s</code> <code>imr</code> <code>p_chart</code> <code>np_chart</code> <code>c_chart</code> <code>u_chart</code></td></tr>
-    <tr><td class="k">过程能力</td><td><code>normal_capability</code> <code>non_normal_capability</code> <code>between_within_capability</code></td></tr>
-    <tr><td class="k">MSA</td><td><code>gage_rr_crossed</code> <code>gage_rr_nested</code> <code>linearity_bias</code> <code>attribute_agreement</code></td></tr>
-    <tr><td class="k">假设检验</td><td><code>t_test_1sample</code> <code>t_test_2sample</code> <code>t_test_paired</code> <code>anova_oneway</code> <code>anova_twoway</code> <code>normality_test</code> <code>variance_test</code></td></tr>
-    <tr><td class="k">DOE</td><td><code>factorial_design</code> <code>response_surface</code> <code>doe_analysis</code> <code>box_behnken</code></td></tr>
-  </table>
-  <p>必填：<code>analysis_type</code>、<code>data_sheet</code>、<code>measurement_column</code>。可选：<code>subgroup_size</code>、<code>usl</code>、<code>lsl</code>、<code>target</code>、<code>confidence_level</code>。</p>
+  <div class="table-wrap">
+    <table>
+      <tr><th>类别</th><th>analysis_type</th></tr>
+      <tr><td class="k">控制图</td><td><code>xbar_r</code> <code>xbar_s</code> <code>imr</code> <code>p_chart</code> <code>np_chart</code> <code>c_chart</code> <code>u_chart</code></td></tr>
+      <tr><td class="k">过程能力</td><td><code>normal_capability</code> <code>non_normal_capability</code> <code>between_within_capability</code></td></tr>
+      <tr><td class="k">MSA</td><td><code>gage_rr_crossed</code> <code>gage_rr_nested</code> <code>linearity_bias</code> <code>attribute_agreement</code></td></tr>
+      <tr><td class="k">假设检验</td><td><code>t_test_1sample</code> <code>t_test_2sample</code> <code>t_test_paired</code> <code>anova_oneway</code> <code>anova_twoway</code> <code>normality_test</code> <code>variance_test</code></td></tr>
+      <tr><td class="k">DOE</td><td><code>factorial_design</code> <code>response_surface</code> <code>doe_analysis</code> <code>box_behnken</code></td></tr>
+    </table>
+  </div>
+  <p>必填字段：<code>analysis_type</code>、<code>data_sheet</code>、<code>measurement_column</code>。可选字段：<code>subgroup_size</code>、<code>usl</code>、<code>lsl</code>、<code>target</code>、<code>confidence_level</code>。</p>
 </section>
 
-<section class="card" id="modules">
+<section class="card" id="modules" tabindex="-1">
   <h2>模块总览</h2>
-  <h3 id="modules-quality">质量分析工具</h3>
-  <table>
-    <tr><th>页面</th><th>输出要点</th></tr>
-    <tr><td class="k">SPC 控制图</td><td>XBar-R/S、I-MR、P/NP/C/U、CUSUM、EWMA、Laney、Hotelling T² 与判异，支持关联质量特性并展示量具门禁状态</td></tr>
-    <tr><td class="k">过程能力</td><td>Cp、Cpk、Pp、Ppk 与直方图；绑定特性量具未达阈值时数值照常复核并标为不可放行</td></tr>
-    <tr><td class="k">MSA</td><td>Gage R&amp;R、偏倚、线性、属性一致性，可将结论绑定写入质量特性标准版本</td></tr>
-    <tr><td class="k">批次 / 班次视图</td><td>按批次或班次同屏汇总抽样决定、测量事件、控制图判异、未关闭改善案例与量具门禁</td></tr>
-    <tr><td class="k">假设检验</td><td>t 检验、ANOVA、正态性与方差等</td></tr>
-    <tr><td class="k">实验设计 (DOE)</td><td>设计表、效应与 Pareto</td></tr>
-    <tr><td class="k">回归分析</td><td>拟合、R² 与残差图</td></tr>
-  </table>
-  <h3 id="modules-chart">图表工具</h3>
-  <p>图表构建器、趋势、能力对比、汇总面板。</p>
-  <h3 id="modules-ie">IE 工具</h3>
-  <p>时间研究、工作抽样、线平衡、OEE、VSM、人机作业、标准作业组合、SMED、TPM。工时数据须经「文件 → 导入 IE 数据」单独导入。</p>
-  <p class="note">线平衡可勾选「采用已确认标准工时」。仅当参与工序均已覆盖现行标准工时，方可记入基线或复测并写入证据账本；覆盖不全时软件将拒绝记入。</p>
-  <h3 id="modules-eng">工程工具</h3>
-  <p>可靠性、鱼骨图、柏拉图、FMEA、控制计划、8D、PPAP。</p>
+  <p>软件共注册 <strong>38 个功能页签</strong>，按业务域划分为以下分组：</p>
+
+  <h3 id="modules-quality" tabindex="-1">质量分析工具</h3>
+  <div class="table-wrap">
+    <table>
+      <tr><th>页面</th><th>核心能力</th></tr>
+      <tr><td class="k">SPC 控制图</td><td>XBar-R/S、I-MR、P/NP/C/U、CUSUM、EWMA、Laney、Hotelling T² 与判异规则；可绑定质量特性并显示量具门禁状态。</td></tr>
+      <tr><td class="k">过程能力</td><td>Cp、Cpk、Pp、Ppk、非正态与组间/组内能力；量具未达阈值时仍可计算复核，但标为不可放行。</td></tr>
+      <tr><td class="k">MSA</td><td>交叉/嵌套 Gage R&amp;R、偏倚与线性、Type 1、属性一致性；结论可回写质量特性并作为放行门禁依据。</td></tr>
+      <tr><td class="k">假设检验</td><td>单/双样本与配对 t 检验、单/双因素 ANOVA、正态性与方差检验。</td></tr>
+      <tr><td class="k">实验设计 (DOE)</td><td>因子设计、部分析因、响应曲面、Box-Behnken、混料与田口设计，输出效应与 Pareto 图。</td></tr>
+      <tr><td class="k">回归分析</td><td>线性与多元回归拟合、R² 与残差诊断。</td></tr>
+      <tr><td class="k">时间序列</td><td>ACF / PACF、指数平滑与 ARIMA 建模。</td></tr>
+      <tr><td class="k">预测分析</td><td>特征评估、集成模型与本地模型运行（外部模型文件须通过 HMAC 校验后方可加载）。</td></tr>
+    </table>
+  </div>
+
+  <h3 id="modules-ie" tabindex="-1">IE 工具与证据链</h3>
+  <p>包含：<strong>时间研究、工作抽样、线平衡（含技能约束排班）、OEE、价值流图（VSM）、人机作业、标准作业组合、SMED、TPM</strong>。工时与工序数据须经「文件 → 导入 IE 数据」单独导入。</p>
+  <p class="note"><strong>v4.7.0 证据链（<code>IE-TIME-1</code>）：</strong>时间研究保存的现行标准工时可直接进入线平衡；勾选「采用已确认标准工时」且参与工序全部覆盖时，平衡结果可记入改善案例基线或复测并写入证据账本。若存在未覆盖工序，软件会列出缺项并拒绝记入，避免混用口径。</p>
+
+  <h3 id="modules-eng" tabindex="-1">工程工具</h3>
+  <p><strong>可靠性分析、鱼骨图、柏拉图、FMEA、控制计划、8D、PPAP</strong>。其中 FMEA、控制计划、SPC、PPAP、8D 支持五链贯通与质量特性引用。</p>
+
+  <h3 id="modules-chart" tabindex="-1">图表、抽样、工作表、数据与监控</h3>
+  <div class="table-wrap">
+    <table>
+      <tr><th>分组</th><th>页面</th></tr>
+      <tr><td class="k">图表工具</td><td>图表构建器、能力对比、趋势分析、汇总面板</td></tr>
+      <tr><td class="k">抽样检验</td><td>抽样检验（AQL 查表 / 随机 / 序贯 / 计量型 / C=0 / 批检验转移）、<strong>批次 / 班次视图</strong></td></tr>
+      <tr><td class="k">工作表工具</td><td>工作表合并、工作表拆分、分层表单</td></tr>
+      <tr><td class="k">数据工具</td><td>数据工具页、数据清洗、数据清洗向导、智能诊断（「工具」菜单）</td></tr>
+      <tr><td class="k">分析报告与实时监控</td><td>仪表盘总览、实时监控、多厂区看板、设备连接</td></tr>
+    </table>
+  </div>
 </section>
 
-<section class="card" id="charts">
+<section class="card" id="quality-loop" tabindex="-1">
+  <h2>质量闭环与证据链</h2>
+  <p>AKIA v4.8.0 起将规格、量具、抽样、实时测点与改善案例收口为同一条可复核闭环：</p>
+  <ul>
+    <li><strong>质量特性绑定与量具门禁：</strong>在控制计划行中绑定质量特性（规格限、控制限与最近一次 MSA / GR&amp;R 结论）。当量具 <code>%GRR(TV)</code> 超出可配置阈值时，SPC 与能力数值仍照常计算供排查，但放行状态标为不可放行，证据账本写入降级原因。</li>
+    <li><strong>批次 / 班次综合判定视图：</strong>同屏汇总指定批次或班次的抽样决定、连接器/手工测量事件、控制图判异、未关闭改善案例与量具门禁状态。</li>
+    <li><strong>闭环工具集（「工具」菜单）：</strong>改善案例工作台、改善案例中心、标准版本记录、收益账本（改善收益 / COPQ 四类 / ROI / 月度复算）与证据视图。证据包支持独立校验哈希完整性。</li>
+  </ul>
+  <figure class="shot">
+    <img src="images/lot-shift.png" alt="批次与班次综合判定视图：汇总抽样决定、测量事件、判异记录、未关闭案例与量具门禁">
+    <figcaption>批次 / 班次综合判定视图（合成数据）：标注可疑测量事件及其量具门禁降级原因。</figcaption>
+  </figure>
+</section>
+
+<section class="card" id="charts" tabindex="-1">
   <h2>查看结果</h2>
   <ol>
     <li>结果区上方为图表，下方左侧为图表选项，右侧为结论与数值表。</li>
     <li>调整选项后图表即时刷新，无需重新运行分析。</li>
     <li>图上右键可导出 PNG / SVG；完整结果经「文件 → 导出报告」输出。</li>
   </ol>
-  <p class="note">图表选项随 <code>.qap</code> 项目一并保存。</p>
+  <p class="note">图表选项随 <code>.qap</code> 项目一并保存；已运行的结果也可在命令面板或分析历史中回看。</p>
 </section>
 
-<section class="card" id="export">
-  <h2>导出</h2>
+<section class="card" id="export" tabindex="-1">
+  <h2>导出与数据资产</h2>
   <div class="task">
-    <p class="do"><b class="k">操作</b>「文件 → 导出报告」，可选 Word、Excel、PDF、PowerPoint 或 HTML。</p>
-    <p class="do"><b class="k">结果</b>写入已运行的分析。连同数据留存请使用「文件 → 保存项目 (.qap)」。</p>
+    <p class="do"><b class="k">操作</b>「文件 → 导出报告」，可选 Excel、Word、PDF、PowerPoint 或 HTML。合规报告在导出子菜单中选择。</p>
+    <p class="do"><b class="k">结果</b>导出已运行的分析结论与图表；「工具 → 报告模板」提供质量日报、月报、8D、PPAP 等版式。</p>
   </div>
-  <p>「工具 → 报告模板」提供质量日报、月报、8D、PPAP 等版式；合规输出见导出报告的合规子菜单。</p>
-</section>
-
-<section class="card" id="ai">
-  <h2>QAM Harness</h2>
-  <div class="task">
-    <p class="do"><b class="k">操作</b>菜单「QAM Harness」或侧栏底部入口。</p>
-    <p class="do"><b class="k">结果</b>未配置模型时仍可使用离线工具模式，调用本机同一套统计算法。云模型密钥在「工具 → 设置 → QAM Harness」配置；首次外发前需确认。原始数据表与密钥不会发送。</p>
+  <div class="table-wrap">
+    <table>
+      <tr><th>格式</th><th>用途</th><th>说明</th></tr>
+      <tr><td class="k"><code>.qap</code></td><td>完整项目</td><td>「文件 → 保存 / 打开项目 (.qap)」，以原子写入方式保存数据、选项、标准版本、测量事件、案例与证据账本。</td></tr>
+      <tr><td class="k"><code>.qda</code></td><td>本地数据资产</td><td>「文件 → 导出 / 导入本地数据资产 (.qda)」，带版本号与逐项哈希校验，便于跨项目迁移复用。</td></tr>
+      <tr><td class="k">分享包</td><td>脱敏协作</td><td>「文件 → 保存 / 加载分享包」，按受控规则去除敏感字段与原始视频等本机数据，归档读取内置条目数、解压体积与路径安全限制。</td></tr>
+    </table>
   </div>
 </section>
 
-<section class="card" id="realtime">
-  <h2>实时看板</h2>
+<section class="card" id="ai" tabindex="-1">
+  <h2>QAM Harness（可选智能辅助）</h2>
   <div class="task">
-    <p class="do"><b class="k">操作</b>「工具 → 实时看板」（需安装 <code>requirements-server.txt</code> 依赖）。</p>
-    <p class="do"><b class="k">结果</b>浏览器展示控制图、工位状态与 OEE；字号档位 A− / A / A+（A+ 适于车间大屏）。规格限来自产线配置。</p>
+    <p class="do"><b class="k">操作</b>菜单「QAM Harness」或侧栏底部入口；参数与模型配置在「工具 → 设置 → QAM Harness」。</p>
+    <p class="do"><b class="k">结果</b>未配置任何模型时仍可使用离线工具模式，调用本机同一套统计算法；需要联网时支持本地 Ollama 或 OpenAI 兼容接口。</p>
   </div>
   <ul>
-    <li>「工具 → 产线配置 (plant.json)」：产线、工位、通道、USL、LSL、节拍与班次。</li>
-    <li>「工具 → 连接器健康」：OPC UA、Modbus TCP/RTU、MQTT、串口量具、CMM DMIS、HTTP 轮询/安全 Webhook 状态、断网缓冲/时钟偏差诊断、连接档案校验与脱敏模板导出。</li>
-    <li>「工具 → 告警中心」：筛选、确认与导出告警。</li>
-    <li>保留策略：<code>ts_raw_retention_days</code>（原始点）、<code>ts_rollup_retention_days</code>（聚合）。</li>
-    <li>未设置 <code>dashboard_token</code> 时生成随机令牌；本机访问写入 Cookie，地址栏不携带令牌。</li>
+    <li><strong>人工确认门禁：</strong>模型发起的工具调用必须经人工确认后才执行，禁止静默越权执行。</li>
+    <li><strong>路径与模型验签：</strong>拒绝模型直接给出的任意文件路径；本地模型文件由人工在界面选择，且须通过 HMAC 校验后才会加载。</li>
+    <li><strong>隐私与审计：</strong>首次外发前需确认；原始数据表与 API 密钥不会发送给模型；所有调用记录留存在本机供复核审计。</li>
   </ul>
 </section>
 
-<section class="card" id="hardware">
+<section class="card" id="realtime" tabindex="-1">
+  <h2>实时采集与看板</h2>
+  <div class="task">
+    <p class="do"><b class="k">操作</b>连接器依赖按需安装 <code>requirements-connectors.txt</code>，看板依赖按需安装 <code>requirements-server.txt</code>；随后在「工具」菜单启用对应功能。</p>
+    <p class="do"><b class="k">结果</b>实时测点经统一采集契约进入测量事件、实时 SPC、批次 / 班次视图与可选浏览器看板（字号档位 A− / A / A+，A+ 适于车间大屏）。</p>
+  </div>
+  <ul>
+    <li><strong>支持协议：</strong>OPC UA、Modbus TCP、Modbus RTU、MQTT（paho v2 回调）、串口量具、CMM DMIS、HTTP 轮询与安全 Webhook。未安装对应可选依赖时会明确提示。</li>
+    <li><strong>采集可靠性与安全：</strong>支持连接配置档案（密钥进入系统密钥库加密存储）、数据映射模板、本地 SQLite 有界断网环形缓冲、乱序与重复样本检测、设备时钟偏差告警，以及 <code>tools/check_adapter_conformance.py --all-simulators</code> 无硬件契约验收。</li>
+    <li><strong>「工具 → 连接器健康」：</strong>实时查看在线/退避状态、缓冲与丢弃计数、乱序/重复/时钟偏差、插件清单与档案校验，支持导出脱敏诊断模板。</li>
+    <li><strong>「工具 → 产线配置 (plant.json)」：</strong>维护产线、工位、通道、USL / LSL、节拍与班次。</li>
+    <li><strong>「工具 → 告警中心」：</strong>筛选、确认、归档与导出告警记录。</li>
+    <li><strong>「工具 → 实时看板」：</strong>浏览器展示实时控制图、工位灯与 OEE；未配置 <code>dashboard_token</code> 时自动生成随机令牌（仅通过 Cookie / Bearer 传递，不写入 URL），并校验 Host 与 Origin。</li>
+    <li><strong>保留策略：</strong><code>ts_raw_retention_days</code>（原始点保留天数）与 <code>ts_rollup_retention_days</code>（分钟聚合点保留天数）。</li>
+  </ul>
+  <figure class="shot">
+    <img src="images/connectors.png" alt="连接器健康诊断对话框：展示各连接器在线/故障状态、采样数、断网缓冲、乱序重复与时钟偏差">
+    <figcaption>连接器健康诊断（合成数据）：统一监控多协议连接状态、断网缓冲与数据质量指标。</figcaption>
+  </figure>
+</section>
+
+<section class="card" id="automation" tabindex="-1">
+  <h2>CLI / SDK / MCP 与插件扩展</h2>
+  <p>除桌面端外，AKIA 提供无界面自动化接口与受控扩展机制（详情见仓库 <code>docs/</code> 目录）：</p>
+  <pre># 列出无界面分析工具
+python -m akia_sdk tools --pretty
+
+# 无界面执行过程能力分析
+python -m akia_sdk run \
+  --input data.xlsx \
+  --tool run_capability \
+  --params '{"column":"直径","usl":10.4,"lsl":9.6}'
+
+# 启动只读本地 stdio MCP 服务（启动时固定单一数据源）
+python -m akia_sdk.mcp --project analysis.qap</pre>
+  <ul>
+    <li><strong>MCP 安全边界：</strong>仅通过 stdio 通信、保持只读、启动时绑定单一数据源，调用期不接受任意文件路径。</li>
+    <li><strong>规则包：</strong>以版本化格式共享抽样、判定与质量规则，见 <code>docs/rule-packs.md</code>。</li>
+    <li><strong>插件 API 2.1：</strong>支持 <code>tab</code>、<code>agent_tools</code>、<code>settings</code>、<code>data_source</code>（向后兼容 2.0）；用户目录与 pip 插件默认处于未信任状态，未信任前仅解析 <code>plugin.json</code> 不导入代码；可用 <code>python tools/plugin_check.py &lt;插件目录&gt;</code> 做静态契约校验。</li>
+  </ul>
+</section>
+
+<section class="card" id="hardware" tabindex="-1">
   <h2>硬件扩展</h2>
   <div class="task">
-    <p class="do"><b class="k">操作</b>「工具 → 设置」启用设备扩展，连接 ESP32 或 MaixCAM。</p>
-    <p class="do"><b class="k">结果</b>采集值进入实时控制图。烧录与接线以设备说明为准。</p>
+    <p class="do"><b class="k">操作</b>「工具 → 设置」启用设备扩展，或通过「实时监控 → 设备连接」接入 ESP32 或 MaixCAM。</p>
+    <p class="do"><b class="k">结果</b>采集值经校验后进入实时控制图与测量事件。烧录、接线与网络地址以对应设备说明为准。</p>
   </div>
 </section>
 
-<section class="card" id="install">
+<section class="card" id="install" tabindex="-1">
   <h2>安装</h2>
-  <table>
-    <tr><th></th><th>文件</th><th>说明</th></tr>
-    <tr><td class="k">Linux</td><td><code>AKIA-4.9.0-x86_64.AppImage</code></td><td><code>chmod +x</code> 后运行；可用同名 <code>.sha256</code> 校验。</td></tr>
-    <tr><td class="k">Windows</td><td><code>AKIA-Setup-4.9.0.exe</code></td><td>安装后加入开始菜单。</td></tr>
-  </table>
-  <p>发行包已自带运行环境，无需另行安装 Python，也无需联网。</p>
+  <div class="table-wrap">
+    <table>
+      <tr><th>平台</th><th>安装包</th><th>说明</th></tr>
+      <tr><td class="k">Linux (AppImage)</td><td><code>AKIA-4.9.0-x86_64.AppImage</code></td><td>先用同名 <code>.sha256</code> 校验，<code>chmod +x</code> 后运行（无 FUSE 环境可加 <code>--appimage-extract-and-run</code>）。</td></tr>
+      <tr><td class="k">Linux (.deb)</td><td><code>AKIA-4.9.0-amd64.deb</code></td><td>Debian / Ubuntu：<code>sudo apt-get install ./AKIA-4.9.0-amd64.deb</code>。</td></tr>
+      <tr><td class="k">Linux (.rpm)</td><td><code>AKIA-4.9.0-x86_64.rpm</code></td><td>Fedora / RHEL：<code>sudo dnf install ./AKIA-4.9.0-x86_64.rpm</code>。</td></tr>
+      <tr><td class="k">Windows</td><td><code>AKIA-Setup-4.9.0.exe</code></td><td>安装后加入开始菜单，可按需选择数据采集扩展组件。</td></tr>
+    </table>
+  </div>
+  <p>预构建发行包已自带运行环境，无需另行安装 Python 或联网。开发者如需从源码运行（Python 3.11+）：</p>
+  <pre>python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python main.py</pre>
 </section>
 
-<section class="card" id="faq">
-  <h2>常见问题</h2>
+<section class="card accordion" id="faq" aria-labelledby="faq-heading" tabindex="-1">
+  <div class="accordion-head">
+    <h2 id="faq-heading">常见问题</h2>
+    <button type="button" class="btn-toggle-all" commandfor="faq" command="--toggle-all" aria-expanded="false">
+      <span class="expand">全部展开</span>
+      <span class="collapse">全部收起</span>
+    </button>
+  </div>
   <details>
     <summary>导入后分析页仍为空</summary>
-    <div class="ans">确认状态栏已显示数据源，再于分析页选定测量列并运行。AQL 查表不依赖工作表。</div>
+    <div class="ans"><p>确认状态栏已显示数据源，再于分析页选定测量列并运行。AQL 查表不依赖工作表。</p></div>
   </details>
   <details>
     <summary>结果区布局与交互</summary>
-    <div class="ans">图在上，选项在左，结论在右。普通滚轮翻页；Ctrl+滚轮缩放横轴，Shift+滚轮缩放纵轴。</div>
+    <div class="ans"><p>图在上，选项在左，结论在右。普通滚轮翻页；<kbd>Ctrl</kbd>+滚轮缩放横轴，<kbd>Shift</kbd>+滚轮缩放纵轴。</p></div>
   </details>
   <details>
-    <summary>如何保留分析</summary>
-    <div class="ans">「保存项目 (.qap)」保留数据与选项；「导出报告」仅输出已运行结果。</div>
+    <summary>如何保留分析与迁移数据</summary>
+    <div class="ans"><p>「保存项目 (.qap)」保留完整数据、选项与证据链；「导出本地数据资产 (.qda)」用于带校验的跨项目数据迁移；「导出报告」仅输出已运行结果。</p></div>
   </details>
   <details>
     <summary>模板提示不支持的分析类型</summary>
-    <div class="ans">对照上文 25 种 <code>analysis_type</code>；与「帮助 → 模板格式说明」一致。</div>
+    <div class="ans"><p>对照上文 25 种 <code>analysis_type</code>；与「帮助 → 模板格式说明」完全一致。</p></div>
   </details>
   <details>
-    <summary>线平衡无法记入基线</summary>
-    <div class="ans">勾选「采用已确认标准工时」后，各工序须具备现行标准工时。缺项会在页面列出，请先在工时研究中保存后再分析。</div>
+    <summary>线平衡无法记入基线或复测</summary>
+    <div class="ans"><p>勾选「采用已确认标准工时」后，参与工序须全部具备现行标准工时。缺项会在页面列出，请先在时间研究中保存标准工时后再运行。</p></div>
+  </details>
+  <details>
+    <summary>绑定特性后量具门禁标为“不可放行”怎么办</summary>
+    <div class="ans"><p>当该特性最近一次 MSA / GR&amp;R 结论未达配置阈值时，SPC 与能力数值仍照常计算供分析排查，但不得作为放行依据，证据账本会记录降级原因。完成量具改善并更新 MSA 结论后门禁自动恢复。</p></div>
+  </details>
+  <details>
+    <summary>如何启用工业连接器或实时看板</summary>
+    <div class="ans"><p>从源码运行时按需安装 <code>requirements-connectors.txt</code>（OPC UA / Modbus / MQTT / SQL Server）和 <code>requirements-server.txt</code>（FastAPI / Uvicorn / WebSockets）。未安装时相关入口会明确提示缺少的包。</p></div>
   </details>
   <details>
     <summary>数据库表只载入部分行</summary>
-    <div class="ans">单表上限 10 万行。提示中会列出表名；分析仅使用已载入行。全量分析请先在库侧筛选。</div>
+    <div class="ans"><p>单表默认上限 10 万行。提示中会列出表名；分析仅使用已载入行。全量分析请先在数据库侧筛选或聚合。</p></div>
+  </details>
+  <details>
+    <summary>使用 QAM Harness 会不会上传我的数据或密钥</summary>
+    <div class="ans"><p>离线工具模式不访问网络。启用外部模型时首次外发前会请求确认，原始数据表与 API 密钥不会发送；模型发起的工具调用须经人工确认后执行，并保留本机审计记录。</p></div>
   </details>
 </section>
 
-<section class="card" id="support">
-  <h2>支持</h2>
-  <p>缺陷与功能建议请提交 GitHub Issues。安全问题请使用私密漏洞报告渠道，勿在公开议题中披露细节。</p>
-  <p>AKIA is dual-licensed under the GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later) and the AKIA Commercial License (see COMMERCIAL-LICENSE.md).</p>
+<section class="card" id="support" tabindex="-1">
+  <h2>支持与许可</h2>
+  <p>缺陷报告、功能建议与使用交流请提交至 GitHub Issues；安全问题请使用私密漏洞报告渠道，勿在公开议题中披露利用细节。</p>
+  <p><strong>双许可说明：</strong>Copyright © 2026 AKIA Authors (chrisliuu345)。本软件采用双许可模式发布：</p>
+  <ul>
+    <li>开源授权：<code>GNU Affero General Public License v3.0 or later</code>（<code>AGPL-3.0-or-later</code>，详见 <code>LICENSE</code>）。</li>
+    <li>商业授权：<code>AKIA Commercial License</code>（详见 <code>COMMERCIAL-LICENSE.md</code>，适用于闭源集成、OEM 硬件嵌入或豁免 AGPL 第 13 条网络交互源码公开义务等场景）。</li>
+  </ul>
+  <p>第三方依赖许可证与归属声明见随包分发的 <code>NOTICE</code>、<code>THIRD_PARTY_NOTICES.md</code> 与 <code>licenses/</code> 目录。</p>
 </section>
 
 </main>
@@ -314,14 +559,19 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 36px;color:#737373;font-siz
 <footer>AKIA v4.9.0 · 本指南随软件离线分发（config/help/guide.html）· 菜单「帮助 → 使用指南」或按 F1 打开</footer>
 <script>
 (function () {
+  // 1) 目录关键词过滤
   var box = document.getElementById("guide-find");
+  var statusEl = document.getElementById("find-status");
   var cards = Array.prototype.slice.call(document.querySelectorAll("main section.card"));
   var links = Array.prototype.slice.call(document.querySelectorAll("nav.toc a"));
   if (box) {
     box.addEventListener("input", function () {
       var q = box.value.trim().toLowerCase();
+      var shown = 0;
       cards.forEach(function (card) {
-        card.hidden = q !== "" && card.textContent.toLowerCase().indexOf(q) < 0;
+        var hide = q !== "" && card.textContent.toLowerCase().indexOf(q) < 0;
+        card.hidden = hide;
+        if (!hide) shown += 1;
       });
       links.forEach(function (link) {
         var id = (link.getAttribute("href") || "").slice(1);
@@ -330,24 +580,73 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 36px;color:#737373;font-siz
           return !card.hidden && card.contains(target);
         });
       });
+      if (statusEl) {
+        statusEl.textContent = q === "" ? "" : (shown > 0 ? "匹配 " + shown + " 个章节" : "无匹配章节");
+      }
     });
   }
-  if (!("IntersectionObserver" in window)) return;
-  var byId = {};
-  links.forEach(function (link) { byId[(link.getAttribute("href") || "").slice(1)] = link; });
-  var current = null;
-  var observer = new IntersectionObserver(function (entries) {
-    entries.forEach(function (entry) {
-      if (!entry.isIntersecting) return;
-      var link = byId[entry.target.id];
-      if (!link || link === current) return;
-      if (current) current.classList.remove("active");
-      link.classList.add("active");
-      current = link;
+
+  // 2) Scrollspy：原生 scroll-target-group + IntersectionObserver 回退，并同步 aria-current
+  var hasScrollTargetGroup = typeof CSS !== "undefined" &&
+    typeof CSS.supports === "function" && CSS.supports("scroll-target-group: auto");
+  function setActiveLink(activeLink) {
+    links.forEach(function (link) {
+      var isCurrent = link === activeLink;
+      link.classList.toggle("active", isCurrent);
+      link.setAttribute("aria-current", isCurrent ? "true" : "false");
     });
-  }, { rootMargin: "-12% 0px -78% 0px", threshold: 0 });
-  cards.forEach(function (card) { if (card.id) observer.observe(card); });
-  document.querySelectorAll("main h3[id]").forEach(function (node) { observer.observe(node); });
+  }
+  if (hasScrollTargetGroup) {
+    var syncAria = function () {
+      setActiveLink(document.querySelector("nav.toc a:target-current"));
+    };
+    syncAria();
+    document.addEventListener("scrollend", syncAria);
+  } else if ("IntersectionObserver" in window) {
+    var byId = {};
+    links.forEach(function (link) { byId[(link.getAttribute("href") || "").slice(1)] = link; });
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (!entry.isIntersecting) return;
+        var link = byId[entry.target.id];
+        if (link) setActiveLink(link);
+      });
+    }, { rootMargin: "-14% 0px -74% 0px", threshold: 0 });
+    cards.forEach(function (card) { if (card.id) observer.observe(card); });
+    document.querySelectorAll("main h3[id]").forEach(function (node) { observer.observe(node); });
+  }
+
+  // 3) FAQ 全部展开 / 全部收起（支持 Invoker Commands，同时提供 click 回退）
+  var faq = document.getElementById("faq");
+  var toggleBtn = faq && faq.querySelector('[command="--toggle-all"]');
+  if (faq && toggleBtn) {
+    var syncToggleState = function () {
+      var items = Array.prototype.slice.call(faq.querySelectorAll(":scope > details"));
+      var allOpen = items.length > 0 && items.every(function (d) { return d.open; });
+      toggleBtn.setAttribute("aria-expanded", allOpen ? "true" : "false");
+    };
+    var runToggleAll = function () {
+      var expand = toggleBtn.getAttribute("aria-expanded") !== "true";
+      Array.prototype.forEach.call(faq.querySelectorAll(":scope > details"), function (d) {
+        d.open = expand;
+      });
+      syncToggleState();
+    };
+    if (typeof HTMLButtonElement !== "undefined" &&
+        Object.prototype.hasOwnProperty.call(HTMLButtonElement.prototype, "commandForElement")) {
+      faq.addEventListener("command", function (event) {
+        if (event.command === "--toggle-all") runToggleAll();
+      });
+    } else {
+      toggleBtn.addEventListener("click", runToggleAll);
+    }
+    faq.addEventListener("toggle", function (event) {
+      if (event.target && event.target.parentElement === faq && event.target.tagName === "DETAILS") {
+        syncToggleState();
+      }
+    }, true);
+    syncToggleState();
+  }
 })();
 </script>
 </body>
